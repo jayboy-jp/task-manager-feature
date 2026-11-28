@@ -7,7 +7,7 @@ parser otherwise). One command starts everything in Docker.
 
 [![Dashboard, dark theme. Click to watch the walkthrough.](docs/screenshots/dashboard-dark.png)](docs/media/demo.mp4)
 
-**Watch it run.** Three short recordings of the real Docker stack with the demo data (nothing is mocked):
+**Can't run it? These three recordings show the whole app working**, captured from the real Docker stack with the demo data (nothing is mocked):
 
 | Video | Length | What it shows |
 |---|---|---|
