@@ -239,7 +239,7 @@ Full lists: [architecture.md section 2](docs/architecture.md#2-decision-log) and
 - The Claude call is tested against a fake server only; the real model's answers have not been observed.
 - Task deletion is permanent (the admin audit log keeps a snapshot).
 
-**Time spent:** _(fill in)_
+**Time spent:** about 6 hours.
 
 ## License
 
