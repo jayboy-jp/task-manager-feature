@@ -200,6 +200,11 @@ describe('DashboardPage scope switch', () => {
     renderDashboard('admin@example.com');
     const open = await screen.findByRole('link', { name: /^Open/ });
     expect(open).toHaveTextContent('1'); // only the admin's own task
+    // State the intent instead of leaning on seed-order ties: Jane's task is the one touched most recently, so it
+    // heads the "Recently updated" list whatever the order the demo tasks were created in.
+    const janes = db.tasks.find((t) => t.owner.name === 'Jane Doe');
+    expect(janes).toBeDefined();
+    janes!.updated_at = new Date().toISOString();
     await user.click(screen.getByRole('radio', { name: 'Everyone' }));
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/dashboard?scope=all'));
     await waitFor(() => expect(screen.getByRole('link', { name: /^Open/ })).toHaveTextContent('5'));

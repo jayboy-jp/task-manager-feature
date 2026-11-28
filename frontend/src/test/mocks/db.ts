@@ -30,7 +30,13 @@ export function resetDb(): void {
   counters = {};
 }
 
-const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+/**
+ * While seeding, every default timestamp derives from ONE instant. Separate Date.now() calls put a stray millisecond
+ * between tasks, which silently reorders "most recently updated" lists (a dashboard test once failed on CI that way).
+ */
+let seedClock: number | null = null;
+const nowMs = () => seedClock ?? Date.now();
+const iso = (daysAgo: number) => new Date(nowMs() - daysAgo * 86_400_000).toISOString();
 const day = (offset: number) => {
   const d = new Date();
   d.setDate(d.getDate() + offset);
@@ -86,7 +92,7 @@ export function addAudit(
     ip: '127.0.0.1',
     user_agent: 'Mozilla/5.0 (mock)',
     request_id: `req_mock_audit_${db.auditLogs.length + 1}`,
-    created_at: new Date().toISOString(),
+    created_at: new Date(nowMs()).toISOString(),
     ...input,
   };
   db.auditLogs.push(entry);
@@ -95,6 +101,15 @@ export function addAudit(
 
 /** Mirrors the documented demo data (docs/architecture.md section on seeding): 3 demo logins plus a few tasks. */
 export function seedDemo(): void {
+  seedClock = Date.now();
+  try {
+    seedDemoRows();
+  } finally {
+    seedClock = null;
+  }
+}
+
+function seedDemoRows(): void {
   resetDb();
   const admin = addUser({
     name: 'Admin User',
@@ -137,7 +152,7 @@ export function seedDemo(): void {
   addTask({ title: 'Audit access rights', user_id: admin.id, priority: 'high', category: 'work' });
 
   // A little history so the audit-log screen is not empty in mock mode.
-  const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+  const at = (hoursAgo: number) => new Date(nowMs() - hoursAgo * 3_600_000).toISOString();
   addAudit(
     {
       action: 'user.role_changed',
