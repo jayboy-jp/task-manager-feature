@@ -313,13 +313,16 @@ final class MiddlewarePipelineTest extends IntegrationTestCase
         yield 'empty' => [''];
     }
 
-    public function testABackwardCompatibleZoneNameIsKept(): void
+    public function testABackwardCompatibleZoneNameIsAccepted(): void
     {
         $this->request('GET', '/api/health', ['X-Timezone' => 'Asia/Calcutta']);
 
         $context = $this->container->get(\App\Support\RequestContext::class);
         assert($context instanceof \App\Support\RequestContext);
-        self::assertSame('Asia/Calcutta', $context->timezone->getName());
+        // The name may come back as Asia/Kolkata on a PHP build whose tz database dropped the legacy one. What matters
+        // is that the visitor is not demoted to UTC and keeps India's rules (UTC+05:30, no daylight saving).
+        self::assertNotSame('UTC', $context->timezone->getName());
+        self::assertSame(19_800, $context->timezone->getOffset(new \DateTimeImmutable('2026-07-01 12:00:00 UTC')));
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('unusableTimezones')]

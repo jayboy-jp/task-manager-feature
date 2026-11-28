@@ -17,7 +17,6 @@ final class TimeTest extends TestCase
     {
         yield 'canonical' => ['Asia/Kolkata', 'Asia/Kolkata'];
         yield 'utc' => ['UTC', 'UTC'];
-        yield 'alias Chrome reports for India' => ['Asia/Calcutta', 'Asia/Calcutta'];
         yield 'alias of UTC' => ['Etc/UTC', 'Etc/UTC'];
         yield 'unknown' => ['Mars/Olympus', null];
         yield 'offset' => ['+05:30', null];
@@ -30,6 +29,41 @@ final class TimeTest extends TestCase
     public function testClientZoneAcceptsIanaNamesAndAliasesOnly(string $name, ?string $expected): void
     {
         self::assertSame($expected, Time::clientZone($name)?->getName());
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function legacyZones(): iterable
+    {
+        yield 'India, as Chrome reports it' => ['Asia/Calcutta', 'Asia/Kolkata'];
+        yield 'Nepal' => ['Asia/Katmandu', 'Asia/Kathmandu'];
+        yield 'Vietnam' => ['Asia/Saigon', 'Asia/Ho_Chi_Minh'];
+        yield 'Argentina' => ['America/Buenos_Aires', 'America/Argentina/Buenos_Aires'];
+    }
+
+    /**
+     * A PHP build with its own tz database keeps the legacy name; one that uses the operating system's replaces it
+     * with the current name. Either way the visitor gets the same rules and is never rejected.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('legacyZones')]
+    public function testLegacyZoneNamesBrowsersReportAreAcceptedWithTheCurrentRules(string $legacy, string $current): void
+    {
+        $zone = Time::clientZone($legacy);
+
+        self::assertNotNull($zone);
+        self::assertContains($zone->getName(), [$legacy, $current]);
+        $instant = new DateTimeImmutable('2026-07-01 12:00:00', new DateTimeZone('UTC'));
+        self::assertSame((new DateTimeZone($current))->getOffset($instant), $zone->getOffset($instant));
+    }
+
+    public function testEveryLegacyNameInTheFallbackMapPointsAtARealZone(): void
+    {
+        /** @var array<string, string> $map */
+        $map = (new \ReflectionClassConstant(Time::class, 'LEGACY_ZONES'))->getValue();
+
+        self::assertNotEmpty($map);
+        foreach ($map as $legacy => $current) {
+            self::assertContains($current, DateTimeZone::listIdentifiers(), $legacy . ' points at ' . $current);
+        }
     }
 
     public function testToIsoUsesUtcWholeSecondsAndZSuffix(): void

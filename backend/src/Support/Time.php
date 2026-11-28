@@ -15,6 +15,35 @@ final class Time
     private const DB_FORMAT = 'Y-m-d H:i:s';
     private const ISO_FORMAT = 'Y-m-d\TH:i:s\Z';
 
+    /**
+     * Legacy zone names that browsers still report (ICU keeps them), with their current IANA names. PHP builds that
+     * use the operating system's tz database (the Debian and Ubuntu packages) dropped the legacy names, so a visitor
+     * whose Chrome says Asia/Calcutta would be rejected there; PHP's bundled database, which the Docker image uses,
+     * still knows them. Only well-known names are listed: anything else is still rejected.
+     *
+     * @var array<string, string>
+     */
+    private const LEGACY_ZONES = [
+        'Asia/Calcutta' => 'Asia/Kolkata',
+        'Asia/Katmandu' => 'Asia/Kathmandu',
+        'Asia/Saigon' => 'Asia/Ho_Chi_Minh',
+        'Asia/Rangoon' => 'Asia/Yangon',
+        'Asia/Dacca' => 'Asia/Dhaka',
+        'Asia/Thimbu' => 'Asia/Thimphu',
+        'Asia/Ulan_Bator' => 'Asia/Ulaanbaatar',
+        'Asia/Macao' => 'Asia/Macau',
+        'Asia/Ujung_Pandang' => 'Asia/Makassar',
+        'Asia/Istanbul' => 'Europe/Istanbul',
+        'Europe/Kiev' => 'Europe/Kyiv',
+        'America/Buenos_Aires' => 'America/Argentina/Buenos_Aires',
+        'America/Indianapolis' => 'America/Indiana/Indianapolis',
+        'America/Louisville' => 'America/Kentucky/Louisville',
+        'America/Godthab' => 'America/Nuuk',
+        'Atlantic/Faeroe' => 'Atlantic/Faroe',
+        'Pacific/Truk' => 'Pacific/Chuuk',
+        'Pacific/Ponape' => 'Pacific/Pohnpei',
+    ];
+
     private function __construct()
     {
     }
@@ -22,14 +51,27 @@ final class Time
     /**
      * A client-reported IANA zone, or null for anything else (offsets, abbreviations, garbage). Browsers report
      * backward-compatible aliases such as Asia/Calcutta or Etc/UTC, which listIdentifiers() omits by default, so the
-     * alias list is searched too; bare abbreviations in it (EST, MST) have no slash and stay rejected.
+     * alias list is searched too; bare abbreviations in it (EST, MST) have no slash and stay rejected. A well-known
+     * legacy name that this PHP build no longer lists is answered with its current zone: same rules, newer name.
      */
     public static function clientZone(string $name): ?DateTimeZone
     {
-        $iana = $name === 'UTC' || str_contains($name, '/');
+        if ($name !== 'UTC' && !str_contains($name, '/')) {
+            return null;
+        }
+        if (in_array($name, DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), true)) {
+            return new DateTimeZone($name);
+        }
 
-        return $iana && in_array($name, DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), true)
-            ? new DateTimeZone($name)
+        return self::legacyZone($name);
+    }
+
+    private static function legacyZone(string $name): ?DateTimeZone
+    {
+        $current = self::LEGACY_ZONES[$name] ?? null;
+
+        return $current !== null && in_array($current, DateTimeZone::listIdentifiers(), true)
+            ? new DateTimeZone($current)
             : null;
     }
 

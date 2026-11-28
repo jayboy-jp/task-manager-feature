@@ -1392,7 +1392,8 @@ components:
       required: false
       description: |
         IANA time zone of the viewer, for example `Asia/Kolkata`. Defines "today" for `is_overdue`,
-        the `due` filter and the stats counters. Unknown or missing means UTC.
+        the `due` filter and the stats counters. Legacy names that browsers still report, such as
+        `Asia/Calcutta`, are accepted. Unknown or missing means UTC.
       schema:
         type: string
         maxLength: 64
