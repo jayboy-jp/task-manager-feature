@@ -6,18 +6,17 @@ is `../docs/openapi.yaml`.
 
 ## Scripts
 
-| Script                          | What it does                                                                                                                                         |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run dev`                   | Vite dev server on :5173, `/api` proxied to `VITE_API_PROXY_TARGET` (default `http://localhost:8080`)                                                |
-| `npm run dev:mock`              | Same, against the in-browser MSW mock API (no backend needed); signed out at start                                                                   |
-| `npm run build`                 | `tsc -b` then `vite build` (route-level code splitting)                                                                                              |
-| `npm run preview`               | Serve the production build on :4173                                                                                                                  |
-| `npm run lint` / `format:check` | ESLint (typescript-eslint, react-hooks, jsx-a11y) / Prettier                                                                                         |
-| `npm run typecheck`             | `tsc -b --noEmit`                                                                                                                                    |
-| `npm test` / `test:watch`       | Vitest + Testing Library + MSW (single worker, low memory)                                                                                           |
-| `npm run test:e2e`              | Playwright against a running stack (see End-to-end tests)                                                                                            |
-| `npm run gen:api`               | Regenerates `src/lib/api-types.ts` from `../docs/openapi.yaml` (commit the result)                                                                   |
-| `npm run shots`                 | Visual QA: mock-mode build into a temp folder, headless Chrome screenshots of the main screens in `.screenshots/` (git-ignored; needs Google Chrome) |
+| Script                          | What it does                                                                                          |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `npm run dev`                   | Vite dev server on :5173, `/api` proxied to `VITE_API_PROXY_TARGET` (default `http://localhost:8080`) |
+| `npm run dev:mock`              | Same, against the in-browser MSW mock API (no backend needed); signed out at start                    |
+| `npm run build`                 | `tsc -b` then `vite build` (route-level code splitting)                                               |
+| `npm run preview`               | Serve the production build on :4173                                                                   |
+| `npm run lint` / `format:check` | ESLint (typescript-eslint, react-hooks, jsx-a11y) / Prettier                                          |
+| `npm run typecheck`             | `tsc -b --noEmit`                                                                                     |
+| `npm test` / `test:watch`       | Vitest + Testing Library + MSW (single worker, low memory)                                            |
+| `npm run test:e2e`              | Playwright against a running stack (see End-to-end tests)                                             |
+| `npm run gen:api`               | Regenerates `src/lib/api-types.ts` from `../docs/openapi.yaml` (commit the result)                    |
 
 Copy `.env.example` to `.env.local` to change `VITE_*` variables (all optional, build-time, public).
 

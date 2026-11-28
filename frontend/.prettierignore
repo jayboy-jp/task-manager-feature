@@ -6,5 +6,4 @@ package-lock.json
 package.json
 test-results
 playwright-report
-.screenshots
 coverage
