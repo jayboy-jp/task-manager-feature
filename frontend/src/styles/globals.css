@@ -693,14 +693,19 @@ html.theme-switching *::after {
 }
 
 /* ---------------------------------------------------------------------------------------------------------------
-   Sidebar notch: the active link ends in a canvas-coloured tab with inverse-rounded corners, so it reads as one
-   piece with the page beside it. The link runs flush to the sidebar's right edge (the nav has no right padding).
+   Sidebar notch (dark theme only): the active link ends in a canvas-coloured tab with inverse-rounded corners, so it
+   reads as one piece with the page beside it. The link runs flush to the sidebar's right edge (the nav has no right
+   padding). In the light theme the page is bright against the navy sidebar, where the same tab would read as a blank
+   white flap, so the active link stays a plain rounded pill, inset from the edge like it is on the left.
    --------------------------------------------------------------------------------------------------------------- */
-.nav-notch {
+html:not(.dark) .nav-notch {
+  margin-right: 0.75rem;
+}
+.dark .nav-notch {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
 }
-.nav-notch::after {
+.dark .nav-notch::after {
   animation: notch-in 280ms var(--ease-out) backwards;
   content: '';
   position: absolute;
@@ -711,7 +716,7 @@ html.theme-switching *::after {
   background: var(--background);
   border-radius: 22px 0 0 22px;
 }
-.nav-notch::before {
+.dark .nav-notch::before {
   animation: notch-in 280ms var(--ease-out) backwards;
   content: '';
   position: absolute;

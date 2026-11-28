@@ -81,6 +81,35 @@ interface SidebarProps {
 
 /** 225px gradient column under the header (a 72px icon rail when collapsed); the active link merges into the page. */
 export function Sidebar({ rail, canToggle, onToggle }: SidebarProps) {
+  // currentColor tints keep the button readable on every part of the gradient and in both themes (the colour token
+  // is navy on the light theme's pale lower half and near-white on the dark theme).
+  const toggle = (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
+      className={cn(
+        'group/toggle flex h-10 w-full items-center gap-2.5 overflow-hidden whitespace-nowrap rounded-lg bg-current/10 px-3 text-sm font-semibold text-[var(--sidebar-foot)] transition-[background-color,scale] duration-200 hover:bg-current/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current active:scale-[0.98]',
+        rail && 'justify-center px-0',
+      )}
+    >
+      {rail ? (
+        <PanelLeftOpen
+          className="size-5 shrink-0 transition-transform duration-200 group-hover/toggle:translate-x-0.5 motion-reduce:transition-none"
+          aria-hidden="true"
+        />
+      ) : (
+        <>
+          <PanelLeftClose
+            className="size-5 shrink-0 transition-transform duration-200 group-hover/toggle:-translate-x-0.5 motion-reduce:transition-none"
+            aria-hidden="true"
+          />
+          Collapse sidebar
+        </>
+      )}
+    </button>
+  );
+
   return (
     <aside
       className={cn(
@@ -93,23 +122,14 @@ export function Sidebar({ rail, canToggle, onToggle }: SidebarProps) {
       </div>
       {canToggle && (
         <div className="p-3">
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
-            className={cn(
-              'flex h-9 w-full items-center gap-2 rounded-lg px-3 text-sm font-medium text-[var(--sidebar-foot)] transition-[background-color,scale] hover:bg-white/30 active:scale-[0.98]',
-              rail && 'justify-center px-0',
-            )}
-          >
-            {rail ? (
-              <PanelLeftOpen className="size-5" aria-hidden="true" />
-            ) : (
-              <>
-                <PanelLeftClose className="size-5" aria-hidden="true" /> Collapse
-              </>
-            )}
-          </button>
+          {rail ? (
+            <Tooltip>
+              <TooltipTrigger asChild>{toggle}</TooltipTrigger>
+              <TooltipContent side="right">Expand sidebar</TooltipContent>
+            </Tooltip>
+          ) : (
+            toggle
+          )}
         </div>
       )}
     </aside>
