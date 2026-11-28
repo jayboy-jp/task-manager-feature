@@ -139,7 +139,7 @@ npm run dev:mock                  # alternative: no backend at all, a fake in-br
 - **Auth**: register, login, logout, logout everywhere, change password, **password reset by e-mail**, refresh-token rotation.
 - **Smart add** (AI), **keyboard shortcuts** (`N`, `Q`, `/`, `G D`, `G T`, `V`, `?`), dark/light toggle.
 - **Quality**: responsive down to phones, keyboard and screen-reader support (labelled controls, focus management,
-  reduced-motion), strict TypeScript, PHPStan level 8, PSR-12, about 800 backend tests, about 260 frontend tests, 11 end-to-end tests (including a navigation matrix over every screen pair).
+  reduced-motion), strict TypeScript, PHPStan level 8, PSR-12, about 800 backend tests, about 260 frontend tests, 12 end-to-end tests (including a navigation matrix over every screen pair).
 
 ## Architecture
 
