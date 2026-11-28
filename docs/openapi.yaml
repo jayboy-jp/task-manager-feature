@@ -1,0 +1,2637 @@
+openapi: 3.1.0
+
+info:
+  title: TaskFlow API
+  version: 1.0.0
+  summary: Tasks, authentication, role-based access control, audit log and AI-assisted task entry.
+  description: |
+    REST API behind TaskFlow, the task manager single-page app. It covers task CRUD with
+    filtering and pagination, JWT authentication with rotating refresh tokens,
+    role-based access control (`admin` and `user`), an audit log of admin actions,
+    and AI-assisted task entry (natural-language "smart add" and priority/category
+    suggestions, backed by Claude with an offline heuristic fallback).
+
+    This file is the authoritative HTTP contract. The PHP API, the React client and
+    the Node.js/PostgreSQL variant (`GET /tasks` only) are all built against it.
+
+    ## Conventions
+
+    | Topic | Rule |
+    |---|---|
+    | Base path | Every route lives under `/api`. Trailing slashes are not supported (they return 404). |
+    | Format | JSON only, UTF-8. Send `Content-Type: application/json`. Request bodies are limited to 64 KiB. |
+    | Keys and ids | `snake_case` keys everywhere. Ids are integers. |
+    | Dates | Timestamps are ISO-8601 in UTC with a trailing `Z`, for example `2026-11-27T10:15:30Z`. `due_date` is a calendar date, `YYYY-MM-DD`, with no time zone. |
+    | Success envelope | `{"data": ..., "meta": {...}}`. `meta` appears on lists and on a few aggregates. `204` responses have no body. |
+    | Error envelope | `{"error": {"code": "...", "message": "...", "fields": {...}, "request_id": "..."}}`. `code` is stable and machine-readable, `message` is for people, `fields` appears on `400 invalid_query` and `422`. |
+    | Request id | Every response carries an `X-Request-Id` header, and every error body repeats it as `request_id`. A client may supply its own (`[A-Za-z0-9._-]{8,64}`), otherwise the server generates one. Quote it in bug reports. |
+    | Unknown fields | Ignored. Server-controlled fields (`id`, `owner`, `is_overdue`, timestamps, `role` on registration) can never be written. |
+    | Caching | Every response is sent with `Cache-Control: no-store`. |
+    | Time zone | Send `X-Timezone: <IANA name>` (for example `Asia/Kolkata`) on task requests. It defines "today" for `is_overdue`, the `due` filter, the stats counters and the day buckets of `completed_per_day`. An unknown or missing value means UTC. |
+
+    ### Pagination
+
+    List endpoints take `page` (default 1) and `per_page` (default 20, maximum 100) and return
+    `meta: {page, per_page, total, total_pages}`. A page beyond the last one is not an error:
+    `data` is empty and `meta` is still correct. Non-integer or out-of-range values return
+    `400 invalid_query`.
+
+    ### Status codes
+
+    | Status | Meaning |
+    |---|---|
+    | `200` | OK. `201` for creation (with a `Location` header), `202` for an accepted request, `204` when there is nothing to return (DELETE, logout). |
+    | `400` | Malformed JSON (`malformed_json`), bad query parameter (`invalid_query`), unusable reset token (`invalid_reset_token`). |
+    | `401` | Not authenticated: `token_missing`, `token_invalid`, `token_expired`, or `invalid_credentials` on login. A deactivated account or a revoked session is reported as `token_invalid`. |
+    | `403` | Authenticated but not allowed: wrong role, another user's task, `csrf_failed`, or `account_disabled` (login with a correct password on a deactivated account). |
+    | `404` | Unknown route or resource. |
+    | `405` | Method not supported on an existing route (an `Allow` header lists the valid ones). |
+    | `409` | Conflict with current state: `email_taken`, `cannot_modify_self`, `last_admin_protected`. |
+    | `413` | Body larger than 64 KiB. |
+    | `415` | Body is not `application/json`. |
+    | `422` | Body failed validation (`validation_failed`, with `fields`). |
+    | `429` | Rate limit exceeded (`too_many_requests`, with `Retry-After` in seconds). |
+    | `500` | Unexpected server error. The body never contains stack traces or SQL, look the `request_id` up in the server log. |
+    | `503` | `ai_unavailable` (the AI provider is forced but failing) or `service_unavailable` (database unreachable). |
+
+    ## Authentication
+
+    * **Access token**: a JWT (HS256, algorithm pinned) valid for 15 minutes, sent as
+      `Authorization: Bearer <token>`. Claims: `iss=task-manager-api`, `aud=task-manager-web`,
+      `sub` (user id as a string), `role`, `iat`, `exp`, `jti`. The SPA keeps it in memory only.
+      The server verifies the signature and then **loads the user row on every request**, so
+      deactivation, demotion and session revocation take effect immediately. The `role` claim is
+      informational for clients.
+    * **Refresh token**: an opaque 256-bit value delivered as the `tm_refresh` cookie
+      (`HttpOnly`, `SameSite=Strict`, `Path=/api/auth`, 7 days, `Secure` when served over HTTPS).
+      Only its SHA-256 is stored. It is **rotated on every refresh**. Presenting an already-rotated
+      token (after a 10 second concurrency leeway) revokes the whole token family. A session ends
+      for good 30 days after login whatever the activity.
+    * **CSRF**: the two cookie-authenticated endpoints (`/auth/refresh`, `/auth/logout`) require the
+      header `X-Requested-With: XMLHttpRequest`, and when an `Origin` header is present it must be
+      same-origin, the configured `APP_URL`, or in `CORS_ALLOWED_ORIGINS`. Otherwise `403 csrf_failed`.
+    * `logout-all`, a password change and a password reset revoke every refresh token of the user and
+      invalidate every access token issued before that moment.
+
+    ## Authorization
+
+    | Capability | `user` | `admin` |
+    |---|---|---|
+    | Register, sign in, edit own profile and password | yes | yes |
+    | List, create, read, update, delete **own** tasks | yes | yes |
+    | Read, update or delete **another user's** task | `403` | yes (audited) |
+    | Create a task for another user (`user_id`) | `403` | yes (audited) |
+    | `scope=all` and `owner_id` on task lists and stats | `403` | yes |
+    | `/admin/*` (users, audit log) | `403` | yes |
+
+    A task id that exists but belongs to someone else returns `403`, not `404`, as the assessment
+    requires. The trade-off is that authenticated users can probe which ids exist.
+
+    ## Rate limiting
+
+    Fixed-window counters kept in MySQL. All limits are configurable. A rejected request returns
+    `429 too_many_requests` with a `Retry-After` header.
+
+    | Scope | Default | Keyed by |
+    |---|---|---|
+    | Login | 5 per 15 min, and 30 per 15 min | ip + e-mail (cleared by a successful login), and ip |
+    | Register | 10 per hour | ip |
+    | Forgot password | 5 per hour, and 3 per hour | ip, and e-mail |
+    | Password change | 5 per 15 min | user |
+    | AI endpoints | 30 per hour | user |
+    | Everything else (backstop) | 300 per minute | user when authenticated, otherwise ip |
+  license:
+    name: MIT
+    identifier: MIT
+
+servers:
+  - url: '{scheme}://{host}/api'
+    description: |
+      The API. The defaults match `docker compose up` (nginx on port 8080 serves the SPA and proxies
+      `/api` to PHP-FPM). Use host `localhost:8000` for the manual PHP built-in server
+      (backend/.env.example) and `localhost:3001` for the Node.js variant, which implements `GET /tasks`
+      and `GET /health` only.
+    variables:
+      scheme:
+        enum: [http, https]
+        default: http
+      host:
+        default: 'localhost:8080'
+        description: Host name and port.
+
+tags:
+  - name: System
+    description: Health check for load balancers and Docker.
+  - name: Auth
+    description: Registration, sign-in, token refresh, profile, password change and reset.
+  - name: Tasks
+    description: Task CRUD, filtering, pagination and statistics. Users see their own tasks, admins can see everyone's.
+  - name: AI
+    description: Natural-language task entry and attribute suggestions. Suggestions are never saved by these endpoints.
+  - name: Admin
+    description: User management and the audit log. Administrators only.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      operationId: getHealth
+      summary: Health check
+      description: |
+        Pings the database and reports the running version. No authentication.
+        Used by the Docker healthcheck and by load balancers.
+      security: []
+      responses:
+        '200':
+          description: The API and the database are healthy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                data:
+                  status: ok
+                  version: 1.0.0
+                  time: '2026-11-27T10:15:30Z'
+                  checks:
+                    database: ok
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: Register a new account
+      description: |
+        Creates an account with the `user` role (the role can never be chosen by the caller) and
+        signs it in: the response is a token session and sets the `tm_refresh` cookie.
+        E-mail addresses are lower-cased. Rate limited per ip.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              name: Jane Doe
+              email: jane@example.com
+              password: Jane@12345
+      responses:
+        '201':
+          description: Account created and signed in.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SetRefreshCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Sign in
+      description: |
+        Verifies the password with `password_verify` (an unknown e-mail still runs a dummy
+        verification, so timing does not reveal whether the account exists) and returns a token session
+        with the `tm_refresh` cookie. Wrong e-mail and wrong password produce the same
+        `401 invalid_credentials`. A correct password on a deactivated account returns
+        `403 account_disabled`. Failures are rate limited per ip + e-mail and per ip, a successful
+        sign-in clears the ip + e-mail counter.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: user@example.com
+              password: User@12345
+      responses:
+        '200':
+          description: Signed in.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SetRefreshCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: E-mail or password is wrong.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_credentials
+                  message: Invalid e-mail or password.
+                  request_id: 5f3a9c1e7b2d4a60
+        '403':
+          description: The password is correct but the account is deactivated (`account_disabled`).
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/XRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: account_disabled
+                  message: This account has been deactivated. Contact an administrator.
+                  request_id: 5f3a9c1e7b2d4a61
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshSession
+      summary: Exchange the refresh cookie for a new access token
+      description: |
+        Reads the `tm_refresh` cookie, **rotates** it (the response sets a new cookie) and returns a
+        fresh access token. The SPA calls this on page load to restore a session, and when an
+        access token expires.
+
+        Re-presenting a token that was already rotated is tolerated for 10 seconds (two tabs, React
+        StrictMode, a retried request) and answers with another fresh token. After that it is treated as
+        theft: `401 token_invalid`, and the entire token family is revoked, which signs the user out
+        everywhere. Clients should still run at most one refresh at a time.
+
+        CSRF protection: requires `X-Requested-With: XMLHttpRequest`, plus an acceptable `Origin`
+        when the browser sends one.
+      security:
+        - refreshCookie: []
+      parameters:
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '200':
+          description: New access token, rotated refresh cookie.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SetRefreshCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Sign out this device
+      description: |
+        Revokes the refresh token in the cookie and clears the cookie. Always returns `204`, even when
+        the cookie is missing or unknown, so it is safe to call repeatedly. The access token already
+        issued stays valid until it expires (at most 15 minutes), the client discards it.
+        Use `logout-all` to end every session immediately.
+
+        CSRF protection: requires `X-Requested-With: XMLHttpRequest`.
+      security:
+        - refreshCookie: []
+      parameters:
+        - $ref: '#/components/parameters/XRequestedWith'
+      responses:
+        '204':
+          description: Signed out.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/ClearRefreshCookie'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /auth/logout-all:
+    post:
+      tags: [Auth]
+      operationId: logoutAll
+      summary: Sign out everywhere
+      description: |
+        Revokes every refresh token of the caller and invalidates every access token issued before
+        now, including the one used for this request. Clears the cookie.
+      responses:
+        '204':
+          description: All sessions ended.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/ClearRefreshCookie'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      operationId: getMe
+      summary: Current user
+      description: Returns the authenticated user, with the role read from the database.
+      responses:
+        '200':
+          description: The current user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [Auth]
+      operationId: updateMe
+      summary: Update own profile
+      description: Only `name` is editable. E-mail and role cannot be changed here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+            example:
+              name: Jane Q. Doe
+      responses:
+        '200':
+          description: The updated user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /auth/password:
+    put:
+      tags: [Auth]
+      operationId: changePassword
+      summary: Change own password
+      description: |
+        Verifies `current_password`, stores the new hash, **revokes every other session** (all refresh
+        tokens, all earlier access tokens) and returns a fresh token session for the caller, so the
+        device that made the change stays signed in. A wrong `current_password` is a `422` on that
+        field (not a `401`, the caller is authenticated). Rate limited per user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+            example:
+              current_password: User@12345
+              new_password: A-better-passw0rd
+      responses:
+        '200':
+          description: Password changed. New token session, new refresh cookie.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/SetRefreshCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSessionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /auth/forgot-password:
+    post:
+      tags: [Auth]
+      operationId: forgotPassword
+      summary: Request a password reset e-mail
+      description: |
+        Always answers `202` with the same body whether or not the e-mail belongs to an active account,
+        so it cannot be used to discover accounts. If it does, a single-use link
+        `APP_URL/reset-password?token=...` valid for 60 minutes is e-mailed (to Mailpit in the Docker
+        setup, open http://localhost:8025). The e-mail is sent after the response is flushed so
+        response timing does not leak existence either. The token never appears in any API response
+        or log. Rate limited per ip and per e-mail.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequest'
+            example:
+              email: user@example.com
+      responses:
+        '202':
+          description: Accepted. A reset link is sent if the account exists.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                data:
+                  message: If an account exists for that address, a reset link has been sent.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /auth/reset-password:
+    post:
+      tags: [Auth]
+      operationId: resetPassword
+      summary: Set a new password with a reset token
+      description: |
+        Consumes the token from the e-mailed link. The token is single use and expires after 60
+        minutes. On success the password is replaced, **every session of the user is revoked**, an
+        `auth.password_reset` audit entry is written, and the user must sign in again (no session is
+        issued here). An unknown, expired or already used token returns `400 invalid_reset_token`
+        (one generic code, the three cases are not distinguished).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordRequest'
+            example:
+              token: 3f6c0e9a5b1d4c78a2e9f0b7d6c5a4938271605f4e3d2c1b0a99887766554433
+              new_password: A-better-passw0rd
+      responses:
+        '200':
+          description: Password replaced.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                data:
+                  message: Your password has been reset. Please sign in.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /tasks:
+    get:
+      tags: [Tasks]
+      operationId: listTasks
+      summary: List tasks
+      description: |
+        Returns one page of tasks, newest first by default (`created_at desc`, tie-break `id desc`).
+
+        **Visibility.** A regular user always gets their own tasks only. An administrator gets their own
+        tasks by default (`scope=mine`), everyone's with `scope=all`, or one user's with `owner_id`
+        (which implies `scope=all`). A non-admin sending `scope=all` or any `owner_id` gets `403`.
+
+        **Filters** combine with AND. `status`, `priority` and `category` accept comma-separated lists.
+        `q` is a case-insensitive substring search over title and description (SQL wildcards in the
+        text are escaped, they match literally). `due` is evaluated in the viewer's time zone
+        (`X-Timezone`): `overdue` is open tasks due before today, `today` open tasks due today, `week`
+        open tasks due from today through the next six days, `none` tasks with no due date.
+
+        **`meta.status_counts`** holds the number of tasks per status under all the filters
+        **except `status`**, so the UI can show tab badges that stay correct while a status tab is
+        selected. `meta.total` respects every filter including `status`.
+
+        Sorting: `sort` and `order`. Tasks without a due date always sort last when sorting by
+        `due_date`. `priority` sorts by business order (`low` < `medium` < `high` < `urgent`) and
+        `status` by workflow order (`todo` < `in-progress` < `done`). The tie-break is always `id`
+        in the same direction as `order`. Only `created_at` order is index-assisted across all users.
+      x-node-variant: true
+      parameters:
+        - $ref: '#/components/parameters/XTimezone'
+        - $ref: '#/components/parameters/TaskStatusFilter'
+        - $ref: '#/components/parameters/TaskPriorityFilter'
+        - $ref: '#/components/parameters/TaskCategoryFilter'
+        - $ref: '#/components/parameters/TaskSearch'
+        - $ref: '#/components/parameters/TaskDue'
+        - $ref: '#/components/parameters/TaskScope'
+        - $ref: '#/components/parameters/TaskOwnerId'
+        - $ref: '#/components/parameters/TaskSort'
+        - $ref: '#/components/parameters/TaskOrder'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: A page of tasks.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskListResponse'
+              example:
+                data:
+                  - id: 42
+                    title: Prepare Q4 board deck
+                    description: Include the churn analysis and the hiring plan.
+                    status: in-progress
+                    priority: high
+                    category: work
+                    due_date: '2026-12-01'
+                    is_overdue: false
+                    completed_at: null
+                    created_at: '2026-11-20T09:00:00Z'
+                    updated_at: '2026-11-26T14:12:00Z'
+                    user_id: 3
+                    owner:
+                      id: 3
+                      name: Jane Doe
+                  - id: 37
+                    title: Renew passport
+                    description: null
+                    status: todo
+                    priority: medium
+                    category: personal
+                    due_date: null
+                    is_overdue: false
+                    completed_at: null
+                    created_at: '2026-11-18T08:30:00Z'
+                    updated_at: '2026-11-18T08:30:00Z'
+                    user_id: 3
+                    owner:
+                      id: 3
+                      name: Jane Doe
+                meta:
+                  page: 1
+                  per_page: 20
+                  total: 2
+                  total_pages: 1
+                  status_counts:
+                    todo: 9
+                    in-progress: 4
+                    done: 7
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Tasks]
+      operationId: createTask
+      summary: Create a task
+      description: |
+        Creates a task owned by the caller. An administrator may pass `user_id` to create it for someone
+        else (audited as `task.created`). A non-admin sending a `user_id` other than their own gets
+        `403`. A task created with `status: done` gets `completed_at` immediately.
+      parameters:
+        - $ref: '#/components/parameters/XTimezone'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskCreate'
+            example:
+              title: Book dentist appointment
+              description: Ask for a morning slot.
+              priority: low
+              category: health
+              due_date: '2026-12-05'
+      responses:
+        '201':
+          description: Task created.
+          headers:
+            Location:
+              $ref: '#/components/headers/TaskLocation'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskResponse'
+              example:
+                data:
+                  id: 51
+                  title: Book dentist appointment
+                  description: Ask for a morning slot.
+                  status: todo
+                  priority: low
+                  category: health
+                  due_date: '2026-12-05'
+                  is_overdue: false
+                  completed_at: null
+                  created_at: '2026-11-27T10:15:30Z'
+                  updated_at: '2026-11-27T10:15:30Z'
+                  user_id: 3
+                  owner:
+                    id: 3
+                    name: Jane Doe
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /tasks/stats:
+    get:
+      tags: [Tasks]
+      operationId: getTaskStats
+      summary: Task statistics
+      description: |
+        Counters for the dashboard, computed in one pass. Same visibility rules as `GET /tasks`
+        (`scope`, `owner_id`). `overdue`, `due_today` and `due_this_week` only count open tasks
+        (status other than `done`); `due_this_week` is the next seven days including today. Day
+        boundaries follow `X-Timezone`. `completed_per_day` always has 14 entries, oldest first, ending
+        today, with zeros for days without completions. `completion_rate` is `done / total` between 0
+        and 1 (0 when there are no tasks).
+
+        This route is declared before `/tasks/{id}`: `stats` is not a task id.
+      parameters:
+        - $ref: '#/components/parameters/XTimezone'
+        - $ref: '#/components/parameters/TaskScope'
+        - $ref: '#/components/parameters/TaskOwnerId'
+      responses:
+        '200':
+          description: Statistics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskStatsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /tasks/{id}:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+      - $ref: '#/components/parameters/XTimezone'
+    get:
+      tags: [Tasks]
+      operationId: getTask
+      summary: Get a task
+      description: Returns one task. `403` if it belongs to another user (admins can read any task).
+      responses:
+        '200':
+          description: The task.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [Tasks]
+      operationId: replaceTask
+      summary: Replace a task's editable fields
+      description: |
+        Full replacement of the editable fields. `title`, `status` and `priority` are required.
+        `description`, `category` and `due_date` that are **omitted are cleared** (set to null).
+        `user_id` is optional: omitted keeps the current owner, and only an administrator may change it
+        (reassignment, audited as `task.updated`). `completed_at` is set when the status becomes `done`
+        and cleared when it leaves `done`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskReplace'
+            example:
+              title: Prepare Q4 board deck
+              description: Include the churn analysis and the hiring plan.
+              status: in-progress
+              priority: urgent
+              category: work
+              due_date: '2026-12-01'
+      responses:
+        '200':
+          description: The updated task.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [Tasks]
+      operationId: updateTask
+      summary: Partially update a task
+      description: |
+        Changes only the fields present in the body (at least one is required). Used for quick status
+        changes and drag-and-drop between status columns. `title` cannot be null or blank,
+        `description`, `category` and `due_date` can be set to null. Same ownership rules as `PUT`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskUpdate'
+            example:
+              status: done
+      responses:
+        '200':
+          description: The updated task.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Tasks]
+      operationId: deleteTask
+      summary: Delete a task
+      description: Permanently deletes the task. An administrator deleting someone else's task is audited as `task.deleted` (the audit entry keeps a full snapshot).
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /ai/status:
+    get:
+      tags: [AI]
+      operationId: getAiStatus
+      summary: AI provider status
+      description: |
+        Tells the client which provider answers the AI endpoints so it can show or hide the smart-add
+        UI. `provider` is `claude` when an Anthropic API key is configured (or forced), otherwise
+        `heuristic`, an offline rule-based parser that needs no network and no key. `enabled` is false
+        only when the provider is forced to `claude` and no key is configured.
+      responses:
+        '200':
+          description: Provider status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiStatusResponse'
+              example:
+                data:
+                  enabled: true
+                  provider: heuristic
+                  model: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /ai/parse-task:
+    post:
+      tags: [AI]
+      operationId: parseTask
+      summary: Turn a sentence into a structured task ("smart add")
+      description: |
+        Converts free text such as "pay the electricity bill by Friday, it is urgent" into a task
+        suggestion. **Nothing is saved**: the SPA shows an editable preview and then calls
+        `POST /tasks`. Relative dates ("tomorrow", "next Friday") are resolved against `today`
+        (default: today in `timezone`, default UTC). The result is always validated and normalised on the
+        server (enums, lengths, date format), so the client can trust the shape. If the model returned
+        something unusable the server falls back to the heuristic parser and adds a `warnings` entry.
+        Rate limited to 30 AI calls per user and hour. Returns `503 ai_unavailable` only when the
+        provider is forced to `claude` and the call fails.
+
+        The text is sent to the Anthropic API when `provider` is `claude`, and stays on the server
+        when it is `heuristic`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ParseTaskRequest'
+            example:
+              text: Pay the electricity bill by Friday, it is urgent
+              today: '2026-11-24'
+              timezone: Asia/Kolkata
+      responses:
+        '200':
+          description: A task suggestion.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParseTaskResponse'
+              example:
+                data:
+                  suggestion:
+                    title: Pay the electricity bill
+                    description: null
+                    priority: urgent
+                    category: finance
+                    due_date: '2026-11-27'
+                    status: todo
+                  source: claude
+                  model: claude-opus-5-5
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /ai/suggest:
+    post:
+      tags: [AI]
+      operationId: suggestTaskAttributes
+      summary: Suggest priority and category for a task
+      description: |
+        Suggests a `priority` and a `category` with a one-sentence `rationale` from a title (and an
+        optional description). Nothing is saved. Same provider selection, fallback, validation, rate
+        limit and `503` rule as `parse-task`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuggestRequest'
+            example:
+              title: Renew car insurance before it lapses
+              description: Policy expires on the 30th.
+      responses:
+        '200':
+          description: Suggested attributes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuggestResponse'
+              example:
+                data:
+                  priority: high
+                  category: finance
+                  rationale: A lapsing insurance policy has a hard deadline and financial consequences.
+                  source: claude
+                  model: claude-opus-5-5
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /admin/users:
+    get:
+      tags: [Admin]
+      operationId: listUsers
+      summary: List users with task counts
+      description: |
+        Administrators only (`403` otherwise). Paginated, filterable user list. Each user embeds
+        `task_counts` (per status and total), computed for the page only.
+        `last_login_at` sorts as "oldest" when null (users who never signed in).
+      parameters:
+        - name: q
+          in: query
+          description: Case-insensitive substring match on name or e-mail.
+          schema:
+            type: string
+            maxLength: 100
+          example: jane
+        - name: role
+          in: query
+          description: Only users with this role.
+          schema:
+            $ref: '#/components/schemas/UserRole'
+        - name: is_active
+          in: query
+          description: Only active (`true`) or deactivated (`false`) users.
+          schema:
+            type: boolean
+        - name: sort
+          in: query
+          description: Sort column. Default `created_at`.
+          schema:
+            type: string
+            enum: [created_at, name, email, last_login_at, role]
+            default: created_at
+        - name: order
+          in: query
+          description: Sort direction. Default `desc`. The tie-break is `id` in the same direction.
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: A page of users.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserListResponse'
+              example:
+                data:
+                  - id: 3
+                    name: Jane Doe
+                    email: jane@example.com
+                    role: user
+                    is_active: true
+                    created_at: '2026-10-02T08:00:00Z'
+                    last_login_at: '2026-11-27T09:41:10Z'
+                    task_counts:
+                      todo: 4
+                      in-progress: 3
+                      done: 5
+                      total: 12
+                meta:
+                  page: 1
+                  per_page: 20
+                  total: 1
+                  total_pages: 1
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /admin/users/options:
+    get:
+      tags: [Admin]
+      operationId: listUserOptions
+      summary: Lightweight user list for dropdowns
+      description: |
+        Administrators only. Returns `id`, `name`, `email` and `is_active` of users ordered by name,
+        for the owner filter and the "assign owner" selects. Not paginated: it returns at most `limit`
+        users (default 100, maximum 200) and `meta.total` tells how many match, so the UI can offer a
+        search box (`q`) when the list is truncated. Deactivated users are included because their
+        tasks still exist, clients grey them out. Declared before `/admin/users/{id}`.
+      parameters:
+        - name: q
+          in: query
+          description: Case-insensitive substring match on name or e-mail.
+          schema:
+            type: string
+            maxLength: 100
+        - name: limit
+          in: query
+          description: Maximum number of users to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 100
+      responses:
+        '200':
+          description: Matching users.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserOptionsResponse'
+              example:
+                data:
+                  - id: 1
+                    name: Admin User
+                    email: admin@example.com
+                    is_active: true
+                  - id: 3
+                    name: Jane Doe
+                    email: jane@example.com
+                    is_active: true
+                meta:
+                  total: 5
+                  limit: 100
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /admin/users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/UserId'
+    get:
+      tags: [Admin]
+      operationId: getUser
+      summary: Get a user
+      description: Administrators only. Returns one user with task counts.
+      responses:
+        '200':
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [Admin]
+      operationId: updateUser
+      summary: Change a user's role, active flag or name
+      description: |
+        Administrators only. Changes only the fields present (at least one). Safeguards:
+        an administrator **cannot change their own role or deactivate themselves**
+        (`409 cannot_modify_self`), and the **last active administrator can never be demoted or
+        deactivated** (`409 last_admin_protected`, enforced under a row lock so two admins cannot
+        remove each other concurrently). Deactivating a user revokes all of their sessions at once.
+        Every change is written to the audit log (`user.role_changed`, `user.deactivated`,
+        `user.reactivated`, `user.renamed`) with before and after values.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+            example:
+              role: admin
+      responses:
+        '200':
+          description: The updated user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+  /admin/audit-logs:
+    get:
+      tags: [Admin]
+      operationId: listAuditLogs
+      summary: Audit log
+      description: |
+        Administrators only. Newest first. The log records admin mutations on other people's data
+        (`user.*`, `task.created`, `task.updated`, `task.deleted`) and security events
+        (`auth.password_reset`, `auth.login_lockout`, `auth.refresh_reuse_detected`). Entries are
+        append-only. `from` and `to` accept a date (`2026-11-01`, whole days, `to` inclusive) or a
+        date-time (`2026-11-01T08:00:00Z`).
+      parameters:
+        - name: actor_id
+          in: query
+          description: Only entries performed by this user.
+          schema:
+            type: integer
+            minimum: 1
+        - name: action
+          in: query
+          description: Only this action.
+          schema:
+            $ref: '#/components/schemas/AuditAction'
+        - name: entity_type
+          in: query
+          description: Only entries about this kind of entity.
+          schema:
+            $ref: '#/components/schemas/AuditEntityType'
+        - name: from
+          in: query
+          description: Earliest entry, inclusive. A date or a date-time (UTC).
+          schema:
+            anyOf:
+              - type: string
+                format: date
+              - type: string
+                format: date-time
+        - name: to
+          in: query
+          description: Latest entry. A date means the whole day, a date-time is inclusive.
+          schema:
+            anyOf:
+              - type: string
+                format: date
+              - type: string
+                format: date-time
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: A page of audit entries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogListResponse'
+              example:
+                data:
+                  - id: 118
+                    action: user.role_changed
+                    entity_type: user
+                    entity_id: 3
+                    actor:
+                      id: 1
+                      name: Admin User
+                      email: admin@example.com
+                    before:
+                      role: user
+                    after:
+                      role: admin
+                    metadata: null
+                    ip: 172.19.0.1
+                    user_agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36
+                    request_id: 5f3a9c1e7b2d4a62
+                    created_at: '2026-11-27T10:15:30Z'
+                meta:
+                  page: 1
+                  per_page: 20
+                  total: 1
+                  total_pages: 1
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Access token from `/auth/login`, `/auth/register`, `/auth/refresh` or `/auth/password`.
+        HS256, 15 minute lifetime. Send it as `Authorization: Bearer <token>`.
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: tm_refresh
+      description: |
+        Opaque refresh token, `HttpOnly`, `SameSite=Strict`, `Path=/api/auth`. Set and rotated by the
+        server, browsers send it automatically. Never readable from JavaScript.
+
+  parameters:
+    TaskId:
+      name: id
+      in: path
+      required: true
+      description: Task id.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      example: 42
+    UserId:
+      name: id
+      in: path
+      required: true
+      description: User id.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      example: 3
+    Page:
+      name: page
+      in: query
+      description: Page number, starting at 1.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PerPage:
+      name: per_page
+      in: query
+      description: Page size (1 to 100).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    XTimezone:
+      name: X-Timezone
+      in: header
+      required: false
+      description: |
+        IANA time zone of the viewer, for example `Asia/Kolkata`. Defines "today" for `is_overdue`,
+        the `due` filter and the stats counters. Unknown or missing means UTC.
+      schema:
+        type: string
+        maxLength: 64
+      example: Asia/Kolkata
+    XRequestedWith:
+      name: X-Requested-With
+      in: header
+      required: true
+      description: CSRF guard for cookie-authenticated endpoints. Must be exactly `XMLHttpRequest`.
+      schema:
+        type: string
+        enum: [XMLHttpRequest]
+    TaskStatusFilter:
+      name: status
+      in: query
+      description: One status or a comma-separated list, for example `todo,in-progress`.
+      style: form
+      explode: false
+      schema:
+        type: array
+        minItems: 1
+        items:
+          $ref: '#/components/schemas/TaskStatus'
+      example: [todo, in-progress]
+    TaskPriorityFilter:
+      name: priority
+      in: query
+      description: One priority or a comma-separated list, for example `high,urgent`.
+      style: form
+      explode: false
+      schema:
+        type: array
+        minItems: 1
+        items:
+          $ref: '#/components/schemas/TaskPriority'
+      example: [high, urgent]
+    TaskCategoryFilter:
+      name: category
+      in: query
+      description: |
+        One category or a comma-separated list. The extra value `none` matches tasks without a
+        category, for example `work,none`.
+      style: form
+      explode: false
+      schema:
+        type: array
+        minItems: 1
+        items:
+          type: string
+          enum: [work, personal, study, health, finance, home, other, none]
+      example: [work, none]
+    TaskSearch:
+      name: q
+      in: query
+      description: Case-insensitive substring search in title and description (at most 100 characters).
+      schema:
+        type: string
+        maxLength: 100
+      example: report
+    TaskDue:
+      name: due
+      in: query
+      description: |
+        Due-date window in the viewer's time zone. `overdue`, `today` and `week` only match open tasks,
+        `none` matches tasks without a due date.
+      schema:
+        type: string
+        enum: [overdue, today, week, none]
+    TaskScope:
+      name: scope
+      in: query
+      description: |
+        `mine` (default) returns the caller's own tasks, `all` returns everyone's. `all` is
+        administrators only (`403` for anyone else). `scope=mine` together with `owner_id` is
+        contradictory and returns `400 invalid_query`.
+      schema:
+        type: string
+        enum: [mine, all]
+        default: mine
+    TaskOwnerId:
+      name: owner_id
+      in: query
+      description: Only this user's tasks. Administrators only (`403` for others), implies `scope=all`.
+      schema:
+        type: integer
+        minimum: 1
+    TaskSort:
+      name: sort
+      in: query
+      description: Sort column. Default `created_at`.
+      schema:
+        type: string
+        enum: [created_at, updated_at, due_date, priority, title, status]
+        default: created_at
+    TaskOrder:
+      name: order
+      in: query
+      description: Sort direction. Default `desc`.
+      schema:
+        type: string
+        enum: [asc, desc]
+        default: desc
+
+  headers:
+    XRequestId:
+      description: Correlation id of the request. Also present on successful responses.
+      schema:
+        type: string
+        examples: [5f3a9c1e7b2d4a60]
+    RetryAfter:
+      description: Seconds until the rate limit window resets.
+      schema:
+        type: integer
+        minimum: 1
+        examples: [412]
+    WWWAuthenticate:
+      description: Bearer challenge (RFC 6750).
+      schema:
+        type: string
+        examples: ['Bearer realm="task-manager-api", error="invalid_token"']
+    SetRefreshCookie:
+      description: |
+        Sets or rotates the refresh cookie:
+        `tm_refresh=<token>; Max-Age=604800; Path=/api/auth; HttpOnly; SameSite=Strict` (plus `Secure`
+        when the site is served over HTTPS).
+      schema:
+        type: string
+    ClearRefreshCookie:
+      description: |
+        Clears the refresh cookie:
+        `tm_refresh=; Max-Age=0; Path=/api/auth; HttpOnly; SameSite=Strict`.
+      schema:
+        type: string
+    TaskLocation:
+      description: URL of the created task.
+      schema:
+        type: string
+        examples: [/api/tasks/51]
+
+  responses:
+    BadRequest:
+      description: |
+        The request could not be understood: malformed JSON (`malformed_json`), a bad query parameter
+        (`invalid_query`, with `fields`), or an unusable reset token (`invalid_reset_token`).
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            malformed_json:
+              summary: Body is not valid JSON
+              value:
+                error:
+                  code: malformed_json
+                  message: The request body is not valid JSON.
+                  request_id: 5f3a9c1e7b2d4a63
+            invalid_query:
+              summary: Bad query parameter
+              value:
+                error:
+                  code: invalid_query
+                  message: One or more query parameters are invalid.
+                  fields:
+                    per_page:
+                      - Must be an integer between 1 and 100.
+                  request_id: 5f3a9c1e7b2d4a64
+            invalid_reset_token:
+              summary: Reset link is unknown, expired or already used
+              value:
+                error:
+                  code: invalid_reset_token
+                  message: This password reset link is invalid or has expired.
+                  request_id: 5f3a9c1e7b2d4a65
+    Unauthorized:
+      description: |
+        Not authenticated. `token_missing` (no bearer token or refresh cookie), `token_invalid`
+        (bad signature, wrong issuer or audience, unknown user, deactivated account, revoked session,
+        reused refresh token) or `token_expired` (access token past `exp`, refresh token past its
+        lifetime). On `token_expired` and `token_invalid` for an access token the client should refresh
+        once and retry.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+        WWW-Authenticate:
+          $ref: '#/components/headers/WWWAuthenticate'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            token_missing:
+              value:
+                error:
+                  code: token_missing
+                  message: Authentication is required.
+                  request_id: 5f3a9c1e7b2d4a66
+            token_invalid:
+              value:
+                error:
+                  code: token_invalid
+                  message: The access token is invalid.
+                  request_id: 5f3a9c1e7b2d4a67
+            token_expired:
+              value:
+                error:
+                  code: token_expired
+                  message: The access token has expired.
+                  request_id: 5f3a9c1e7b2d4a68
+    Forbidden:
+      description: |
+        Authenticated but not allowed (`forbidden`): the endpoint needs the admin role, the task belongs
+        to another user, or `scope=all` / `owner_id` / `user_id` was used by a non-admin. On the
+        cookie endpoints `csrf_failed` means the `X-Requested-With` header is missing or the `Origin` is
+        not allowed.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            forbidden:
+              value:
+                error:
+                  code: forbidden
+                  message: You do not have permission to access this resource.
+                  request_id: 5f3a9c1e7b2d4a69
+            csrf_failed:
+              value:
+                error:
+                  code: csrf_failed
+                  message: Cross-site request rejected.
+                  request_id: 5f3a9c1e7b2d4a6a
+    NotFound:
+      description: The resource does not exist (`not_found`).
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: not_found
+              message: Task not found.
+              request_id: 5f3a9c1e7b2d4a6b
+    Conflict:
+      description: |
+        The request conflicts with current state: `email_taken` (registration), `cannot_modify_self`
+        or `last_admin_protected` (admin user update).
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            email_taken:
+              value:
+                error:
+                  code: email_taken
+                  message: An account with this e-mail already exists.
+                  fields:
+                    email:
+                      - This e-mail is already registered.
+                  request_id: 5f3a9c1e7b2d4a6c
+            cannot_modify_self:
+              value:
+                error:
+                  code: cannot_modify_self
+                  message: You cannot change your own role or deactivate your own account.
+                  request_id: 5f3a9c1e7b2d4a6d
+            last_admin_protected:
+              value:
+                error:
+                  code: last_admin_protected
+                  message: The last active administrator cannot be demoted or deactivated.
+                  request_id: 5f3a9c1e7b2d4a6e
+    MethodNotAllowed:
+      description: |
+        The route exists but not for this HTTP method (`method_not_allowed`). The `Allow` header lists
+        the supported methods. Any route returns this for an unsupported method, it is documented once
+        here.
+      headers:
+        Allow:
+          description: Supported methods for this route.
+          schema:
+            type: string
+            examples: [GET]
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: method_not_allowed
+              message: Method not allowed. Allowed methods are GET.
+              request_id: 5f3a9c1e7b2d4a76
+    PayloadTooLarge:
+      description: The request body is larger than 64 KiB.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: payload_too_large
+              message: The request body is too large.
+              request_id: 5f3a9c1e7b2d4a6f
+    UnsupportedMediaType:
+      description: The request body is not `application/json`.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: unsupported_media_type
+              message: Content-Type must be application/json.
+              request_id: 5f3a9c1e7b2d4a70
+    ValidationFailed:
+      description: The body is well-formed JSON but failed validation. `fields` lists every problem per field.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: validation_failed
+              message: The request body failed validation.
+              fields:
+                title:
+                  - Title is required.
+                due_date:
+                  - Must be a valid date in the format YYYY-MM-DD.
+              request_id: 5f3a9c1e7b2d4a71
+    TooManyRequests:
+      description: Rate limit exceeded. Wait `Retry-After` seconds.
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: too_many_requests
+              message: Too many requests. Try again in 412 seconds.
+              request_id: 5f3a9c1e7b2d4a72
+    ServiceUnavailable:
+      description: |
+        `ai_unavailable`: the AI provider is forced to `claude` and the call failed or no key is
+        configured. `service_unavailable`: the database is unreachable.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            ai_unavailable:
+              value:
+                error:
+                  code: ai_unavailable
+                  message: The AI service is currently unavailable.
+                  request_id: 5f3a9c1e7b2d4a73
+            service_unavailable:
+              value:
+                error:
+                  code: service_unavailable
+                  message: The service is temporarily unavailable.
+                  request_id: 5f3a9c1e7b2d4a74
+    InternalError:
+      description: Unexpected server error. No details are exposed, use `request_id` to find it in the log.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/XRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: internal_error
+              message: An unexpected error occurred.
+              request_id: 5f3a9c1e7b2d4a75
+
+  schemas:
+    # ---- errors and shared building blocks -------------------------------------------------
+    ErrorCode:
+      type: string
+      description: Stable, machine-readable error code.
+      enum:
+        - malformed_json
+        - invalid_query
+        - invalid_reset_token
+        - token_missing
+        - token_invalid
+        - token_expired
+        - invalid_credentials
+        - forbidden
+        - csrf_failed
+        - account_disabled
+        - not_found
+        - method_not_allowed
+        - email_taken
+        - cannot_modify_self
+        - last_admin_protected
+        - payload_too_large
+        - unsupported_media_type
+        - validation_failed
+        - too_many_requests
+        - internal_error
+        - ai_unavailable
+        - service_unavailable
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+              description: Human-readable explanation, safe to show to users.
+            fields:
+              type: object
+              description: Present on `invalid_query`, `validation_failed` and `email_taken`. Maps a field name to its problems.
+              additionalProperties:
+                type: array
+                items:
+                  type: string
+            request_id:
+              type: string
+              description: Correlation id, also sent as `X-Request-Id`.
+    PaginationMeta:
+      type: object
+      required: [page, per_page, total, total_pages]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        per_page:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+          description: Number of rows matching the filters.
+        total_pages:
+          type: integer
+          minimum: 0
+          description: ceil(total / per_page), 0 when there are no rows.
+    MessageResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [message]
+          properties:
+            message:
+              type: string
+
+    # ---- tasks -------------------------------------------------------------------------------
+    TaskStatus:
+      type: string
+      enum: [todo, in-progress, done]
+    TaskPriority:
+      type: string
+      enum: [low, medium, high, urgent]
+      description: Ordered from least to most important.
+    TaskCategory:
+      type: string
+      enum: [work, personal, study, health, finance, home, other]
+    StatusCounts:
+      type: object
+      description: Number of tasks per status.
+      required: [todo, in-progress, done]
+      properties:
+        todo:
+          type: integer
+          minimum: 0
+        in-progress:
+          type: integer
+          minimum: 0
+        done:
+          type: integer
+          minimum: 0
+    TaskOwner:
+      type: object
+      description: The task owner, always embedded so clients need no extra lookups. `email` is included only when the viewer is an administrator.
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+    Task:
+      type: object
+      required: [id, title, description, status, priority, category, due_date, is_overdue, completed_at, created_at, updated_at, user_id, owner]
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: [string, 'null']
+          maxLength: 5000
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
+        category:
+          oneOf:
+            - $ref: '#/components/schemas/TaskCategory'
+            - type: 'null'
+        due_date:
+          type: [string, 'null']
+          format: date
+          description: Calendar day, no time zone.
+        is_overdue:
+          type: boolean
+          description: Computed, `due_date` is before today (viewer's time zone) and the status is not `done`.
+        completed_at:
+          type: [string, 'null']
+          format: date-time
+          description: Set when the status becomes `done`, cleared when it leaves `done`.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        user_id:
+          type: integer
+          format: int64
+          description: Owner id.
+        owner:
+          $ref: '#/components/schemas/TaskOwner'
+    TaskResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Task'
+    TaskListMeta:
+      allOf:
+        - $ref: '#/components/schemas/PaginationMeta'
+        - type: object
+          required: [status_counts]
+          properties:
+            status_counts:
+              $ref: '#/components/schemas/StatusCounts'
+    TaskListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Task'
+        meta:
+          $ref: '#/components/schemas/TaskListMeta'
+    TaskCreate:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Trimmed. Blank is rejected.
+        description:
+          type: [string, 'null']
+          maxLength: 5000
+          description: Trimmed. An empty string is stored as null.
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
+        category:
+          oneOf:
+            - $ref: '#/components/schemas/TaskCategory'
+            - type: 'null'
+        due_date:
+          type: [string, 'null']
+          format: date
+          description: A real calendar date between 1970-01-01 and 2100-12-31. Past dates are allowed.
+        user_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: |
+            Owner. Defaults to the caller. Only an administrator may name another user (`403` for anyone
+            else), who must exist and be active (`422` otherwise).
+    TaskReplace:
+      type: object
+      required: [title, status, priority]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: [string, 'null']
+          maxLength: 5000
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
+        category:
+          oneOf:
+            - $ref: '#/components/schemas/TaskCategory'
+            - type: 'null'
+        due_date:
+          type: [string, 'null']
+          format: date
+        user_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: |
+            Reassigns the task. Omitted keeps the current owner. Only an administrator may change it
+            (`403` for anyone else), and a new owner must exist and be active (`422` otherwise).
+    TaskUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: [string, 'null']
+          maxLength: 5000
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
+        category:
+          oneOf:
+            - $ref: '#/components/schemas/TaskCategory'
+            - type: 'null'
+        due_date:
+          type: [string, 'null']
+          format: date
+        user_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: |
+            Reassigns the task. Only an administrator may change it (`403` for anyone else), and a new
+            owner must exist and be active (`422` otherwise).
+    TaskStats:
+      type: object
+      required: [total, by_status, by_priority, overdue, due_today, due_this_week, completed_per_day, completion_rate]
+      properties:
+        total:
+          type: integer
+          minimum: 0
+        by_status:
+          $ref: '#/components/schemas/StatusCounts'
+        by_priority:
+          type: object
+          required: [low, medium, high, urgent]
+          properties:
+            low:
+              type: integer
+              minimum: 0
+            medium:
+              type: integer
+              minimum: 0
+            high:
+              type: integer
+              minimum: 0
+            urgent:
+              type: integer
+              minimum: 0
+        overdue:
+          type: integer
+          minimum: 0
+          description: Open tasks due before today.
+        due_today:
+          type: integer
+          minimum: 0
+          description: Open tasks due today.
+        due_this_week:
+          type: integer
+          minimum: 0
+          description: Open tasks due from today through the next six days.
+        completed_per_day:
+          type: array
+          minItems: 14
+          maxItems: 14
+          description: The last 14 days, oldest first, ending today in the viewer's time zone.
+          items:
+            type: object
+            required: [date, count]
+            properties:
+              date:
+                type: string
+                format: date
+              count:
+                type: integer
+                minimum: 0
+        completion_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: done / total, 0 when there are no tasks.
+    TaskStatsResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/TaskStats'
+      examples:
+        - data:
+            total: 20
+            by_status:
+              todo: 9
+              in-progress: 4
+              done: 7
+            by_priority:
+              low: 3
+              medium: 9
+              high: 6
+              urgent: 2
+            overdue: 3
+            due_today: 1
+            due_this_week: 5
+            completed_per_day:
+              - {date: '2026-11-14', count: 0}
+              - {date: '2026-11-15', count: 1}
+              - {date: '2026-11-16', count: 0}
+              - {date: '2026-11-17', count: 2}
+              - {date: '2026-11-18', count: 1}
+              - {date: '2026-11-19', count: 0}
+              - {date: '2026-11-20', count: 0}
+              - {date: '2026-11-21', count: 1}
+              - {date: '2026-11-22', count: 0}
+              - {date: '2026-11-23', count: 0}
+              - {date: '2026-11-24', count: 1}
+              - {date: '2026-11-25', count: 0}
+              - {date: '2026-11-26', count: 1}
+              - {date: '2026-11-27', count: 0}
+            completion_rate: 0.35
+
+    # ---- users and authentication ------------------------------------------------------------
+    UserRole:
+      type: string
+      enum: [admin, user]
+    User:
+      type: object
+      required: [id, name, email, role, is_active, created_at, last_login_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        role:
+          $ref: '#/components/schemas/UserRole'
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        last_login_at:
+          type: [string, 'null']
+          format: date-time
+      examples:
+        - id: 3
+          name: Jane Doe
+          email: jane@example.com
+          role: user
+          is_active: true
+          created_at: '2026-10-02T08:00:00Z'
+          last_login_at: '2026-11-27T09:41:10Z'
+    UserResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/User'
+    TaskCounts:
+      type: object
+      description: Number of tasks a user owns, per status and in total.
+      required: [todo, in-progress, done, total]
+      properties:
+        todo:
+          type: integer
+          minimum: 0
+        in-progress:
+          type: integer
+          minimum: 0
+        done:
+          type: integer
+          minimum: 0
+        total:
+          type: integer
+          minimum: 0
+    AdminUser:
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - type: object
+          required: [task_counts]
+          properties:
+            task_counts:
+              $ref: '#/components/schemas/TaskCounts'
+    AdminUserResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/AdminUser'
+    AdminUserListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminUser'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+    UserOption:
+      type: object
+      required: [id, name, email, is_active]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        is_active:
+          type: boolean
+    UserOptionsResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserOption'
+        meta:
+          type: object
+          required: [total, limit]
+          properties:
+            total:
+              type: integer
+              minimum: 0
+              description: Users matching `q`, before `limit` is applied.
+            limit:
+              type: integer
+              minimum: 1
+    UpdateUserRequest:
+      type: object
+      minProperties: 1
+      properties:
+        role:
+          $ref: '#/components/schemas/UserRole'
+        is_active:
+          type: boolean
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+    AuthSession:
+      type: object
+      required: [access_token, token_type, expires_in, user]
+      properties:
+        access_token:
+          type: string
+          description: JWT (HS256). Keep it in memory, never in localStorage.
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          minimum: 1
+          description: Lifetime of the access token in seconds (900 by default).
+        user:
+          $ref: '#/components/schemas/User'
+    AuthSessionResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/AuthSession'
+      examples:
+        - data:
+            access_token: eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJ0YXNrLW1hbmFnZXItYXBpIiwiYXVkIjoidGFzay1tYW5hZ2VyLXdlYiIsInN1YiI6IjMiLCJyb2xlIjoidXNlciIsImlhdCI6MTc5NTc3MjEzMCwiZXhwIjoxNzk1NzczMDMwLCJqdGkiOiI5ZDJjNGUxYTdiM2Y1NjA4In0.c2lnbmF0dXJlLXBsYWNlaG9sZGVyLW5vdC1hLXJlYWwtdG9rZW4
+            token_type: Bearer
+            expires_in: 900
+            user:
+              id: 3
+              name: Jane Doe
+              email: jane@example.com
+              role: user
+              is_active: true
+              created_at: '2026-10-02T08:00:00Z'
+              last_login_at: '2026-11-27T10:15:30Z'
+    RegisterRequest:
+      type: object
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Trimmed.
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Lower-cased and trimmed by the server.
+        password:
+          type: string
+          format: password
+          minLength: 10
+          maxLength: 128
+          description: At least 10 characters, with at least one letter and one digit.
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 128
+    UpdateProfileRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 128
+        new_password:
+          type: string
+          format: password
+          minLength: 10
+          maxLength: 128
+          description: Same policy as registration, and it must differ from the current password.
+    ForgotPasswordRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+    ResetPasswordRequest:
+      type: object
+      required: [token, new_password]
+      properties:
+        token:
+          type: string
+          minLength: 16
+          maxLength: 256
+          description: The token from the e-mailed link.
+        new_password:
+          type: string
+          format: password
+          minLength: 10
+          maxLength: 128
+    HealthResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [status, version, time, checks]
+          properties:
+            status:
+              type: string
+              enum: [ok]
+            version:
+              type: string
+              description: Application version (`APP_VERSION`).
+            time:
+              type: string
+              format: date-time
+            checks:
+              type: object
+              required: [database]
+              properties:
+                database:
+                  type: string
+                  enum: [ok]
+
+    # ---- AI ----------------------------------------------------------------------------------
+    AiProvider:
+      type: string
+      enum: [claude, heuristic]
+    AiStatusResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [enabled, provider, model]
+          properties:
+            enabled:
+              type: boolean
+              description: False only when the provider is forced to `claude` and no API key is configured.
+            provider:
+              $ref: '#/components/schemas/AiProvider'
+            model:
+              type: [string, 'null']
+              description: Model id when the provider is `claude`, otherwise null.
+    ParseTaskRequest:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: Trimmed free text describing the task.
+        today:
+          type: string
+          format: date
+          description: The client's current date, used to resolve relative dates. Defaults to today in `timezone`.
+        timezone:
+          type: string
+          maxLength: 64
+          description: IANA time zone of the user. Defaults to the `X-Timezone` header, then UTC.
+    TaskSuggestion:
+      type: object
+      description: A task proposal. Every field is already validated, so it can be loaded straight into the add-task form.
+      required: [title, description, priority, category, due_date, status]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: [string, 'null']
+          maxLength: 5000
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
+        category:
+          oneOf:
+            - $ref: '#/components/schemas/TaskCategory'
+            - type: 'null'
+        due_date:
+          type: [string, 'null']
+          format: date
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+    ParseTaskResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [suggestion, source]
+          properties:
+            suggestion:
+              $ref: '#/components/schemas/TaskSuggestion'
+            source:
+              $ref: '#/components/schemas/AiProvider'
+            model:
+              type: string
+              description: Present when `source` is `claude`.
+            warnings:
+              type: array
+              description: Things the user should double-check, for example a truncated title or a fallback to the heuristic parser.
+              items:
+                type: string
+    SuggestRequest:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: [string, 'null']
+          maxLength: 5000
+    SuggestResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [priority, category, rationale, source]
+          properties:
+            priority:
+              $ref: '#/components/schemas/TaskPriority'
+            category:
+              oneOf:
+                - $ref: '#/components/schemas/TaskCategory'
+                - type: 'null'
+            rationale:
+              type: string
+              maxLength: 300
+              description: One sentence explaining the suggestion.
+            source:
+              $ref: '#/components/schemas/AiProvider'
+            model:
+              type: string
+              description: Present when `source` is `claude`.
+
+    # ---- audit log ---------------------------------------------------------------------------
+    AuditAction:
+      type: string
+      enum:
+        - user.role_changed
+        - user.deactivated
+        - user.reactivated
+        - user.renamed
+        - task.created
+        - task.updated
+        - task.deleted
+        - auth.password_reset
+        - auth.login_lockout
+        - auth.refresh_reuse_detected
+    AuditEntityType:
+      type: string
+      enum: [user, task, auth]
+    AuditLog:
+      type: object
+      required: [id, action, entity_type, entity_id, actor, before, after, metadata, ip, user_agent, request_id, created_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        action:
+          $ref: '#/components/schemas/AuditAction'
+        entity_type:
+          $ref: '#/components/schemas/AuditEntityType'
+        entity_id:
+          type: [integer, 'null']
+          format: int64
+          description: Id of the affected user or task. Null when there is none.
+        actor:
+          description: Who did it. Null for unauthenticated events (a lockout, a password reset) and when the actor no longer exists.
+          oneOf:
+            - type: object
+              required: [id, name, email]
+              properties:
+                id:
+                  type: integer
+                  format: int64
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+            - type: 'null'
+        before:
+          type: [object, 'null']
+          additionalProperties: true
+          description: Changed fields before the mutation (a full snapshot for deletions).
+        after:
+          type: [object, 'null']
+          additionalProperties: true
+          description: Changed fields after the mutation.
+        metadata:
+          type: [object, 'null']
+          additionalProperties: true
+          description: Extra context, for example the attempted e-mail and attempt count of a lockout.
+        ip:
+          type: [string, 'null']
+        user_agent:
+          type: [string, 'null']
+        request_id:
+          type: [string, 'null']
+        created_at:
+          type: string
+          format: date-time
+    AuditLogListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLog'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
