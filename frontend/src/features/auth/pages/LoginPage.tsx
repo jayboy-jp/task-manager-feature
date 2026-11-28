@@ -30,7 +30,9 @@ export default function LoginPage() {
 
   const form = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
-    mode: 'onBlur',
+    // Validated on submit, not on blur: an error that appears when a field loses focus pushes the links below it
+    // down between mouse-down and mouse-up, and the click on them is lost.
+    mode: 'onSubmit',
     defaultValues: { email: '', password: '' },
   });
   const { message, setMessage, countdown, handle, clear } = useFormFailure(form, FIELD_MAP);

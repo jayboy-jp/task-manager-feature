@@ -26,6 +26,20 @@ test('signs in and out, rejects a wrong password, and sends a signed-out visitor
   await expect(page).toHaveURL(/\/login\?next=%2Fdashboard$/);
 });
 
+test('the links under the sign-in form work even while the empty email field has focus', async ({ page }) => {
+  // Pressing and releasing a mouse button takes a moment. When leaving a field made its error message appear, the
+  // link under it moved down in that gap and the click was lost.
+  for (const [link, destination] of [
+    ['Create an account', /\/register$/],
+    ['Forgot password?', /\/forgot-password$/],
+  ] as const) {
+    await page.goto('/login');
+    await page.getByLabel('Email').focus();
+    await page.getByRole('link', { name: link }).click({ delay: 250 });
+    await expect(page).toHaveURL(destination);
+  }
+});
+
 test('registers, resets a forgotten password through the e-mailed link, and signs in with the new one', async ({
   page,
   request,

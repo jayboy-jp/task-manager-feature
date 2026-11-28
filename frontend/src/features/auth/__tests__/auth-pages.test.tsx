@@ -62,6 +62,16 @@ describe('LoginPage', () => {
     expect(screen.getByText('Enter your password')).toBeInTheDocument();
   });
 
+  it('does not show an error just because a field lost focus, so nothing moves under the links below it', async () => {
+    const user = userEvent.setup();
+    renderAuth('/login');
+    await waitFor(() => expect(screen.getByLabelText('Email')).toHaveFocus());
+    await user.tab(); // leaves the empty e-mail field
+    expect(screen.queryByText('Enter your email address')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByText('Enter your email address')).toBeInTheDocument();
+  });
+
   it('signs in and follows ?next', async () => {
     const user = userEvent.setup();
     renderAuth('/login?next=%2Ftasks');
