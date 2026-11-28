@@ -1,0 +1,29 @@
+# Root build context (docker-compose.yml: context "."), shared by the api and
+# web images. Keep it small and never ship secrets or host-built artefacts.
+# The api image has its own allow-list in backend/Dockerfile.dockerignore.
+
+.git
+.github
+.env
+.env.*
+!.env.example
+
+# Host-installed dependencies and build output: images install their own.
+**/node_modules
+**/vendor
+**/dist
+**/coverage
+**/.vite
+frontend/playwright-report
+frontend/test-results
+
+# Not needed by any image.
+docs
+deploy
+node-variant
+**/*.md
+Makefile
+**/.DS_Store
+**/*.log
+.idea
+.vscode

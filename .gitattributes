@@ -1,0 +1,82 @@
+# -----------------------------------------------------------------------------
+# Line endings
+#
+# This repository is cloned on Windows, macOS and Linux and its files are
+# mounted into or copied into Linux containers. A single CRLF breaks a shell
+# script ("/bin/sh^M: bad interpreter"), a nginx or MySQL .conf file and a
+# Dockerfile heredoc, so every text file is normalised to LF both in the
+# repository and in the working tree. The `eol=lf` attribute takes precedence
+# over a Windows user's core.autocrlf setting, which is what makes this safe.
+# -----------------------------------------------------------------------------
+* text=auto eol=lf
+
+# Files that must be LF no matter what Git's content sniffing decides.
+*.sh                  text eol=lf
+*.bash                text eol=lf
+Dockerfile*           text eol=lf
+*.dockerfile          text eol=lf
+.dockerignore         text eol=lf
+docker-entrypoint*    text eol=lf
+entrypoint*           text eol=lf
+*.conf                text eol=lf
+*.cnf                 text eol=lf
+*.ini                 text eol=lf
+*.php                 text eol=lf
+*.sql                 text eol=lf
+*.yml                 text eol=lf
+*.yaml                text eol=lf
+Makefile              text eol=lf
+*.mk                  text eol=lf
+.env.example          text eol=lf
+.editorconfig         text eol=lf
+.gitattributes        text eol=lf
+.gitignore            text eol=lf
+
+# Web sources and documentation
+*.ts                  text eol=lf
+*.tsx                 text eol=lf
+*.js                  text eol=lf
+*.mjs                 text eol=lf
+*.cjs                 text eol=lf
+*.css                 text eol=lf
+*.html                text eol=lf
+*.json                text eol=lf
+*.md                  text eol=lf
+*.svg                 text eol=lf
+
+# -----------------------------------------------------------------------------
+# Executable bit
+#
+# Windows checkouts do not preserve it. Do not rely on `./script.sh` inside an
+# image: invoke `sh /path/script.sh` or `chmod +x` it in the Dockerfile.
+# -----------------------------------------------------------------------------
+
+# -----------------------------------------------------------------------------
+# Binary files: never diffed, merged or line-ending converted
+# -----------------------------------------------------------------------------
+*.png                 binary
+*.jpg                 binary
+*.jpeg                binary
+*.gif                 binary
+*.ico                 binary
+*.webp                binary
+*.avif                binary
+*.woff                binary
+*.woff2               binary
+*.ttf                 binary
+*.otf                 binary
+*.eot                 binary
+*.pdf                 binary
+*.zip                 binary
+*.gz                  binary
+*.tgz                 binary
+*.mp4                 binary
+*.webm                binary
+
+# -----------------------------------------------------------------------------
+# Generated files: collapsed in GitHub diffs and excluded from language stats
+# -----------------------------------------------------------------------------
+composer.lock                         linguist-generated=true
+package-lock.json                     linguist-generated=true
+frontend/src/lib/api-types.ts           linguist-generated=true
+frontend/public/mockServiceWorker.js  linguist-generated=true

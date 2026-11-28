@@ -1,0 +1,99 @@
+# -----------------------------------------------------------------------------
+# Secrets and local configuration
+#   Configuration lives in .env (never committed); .env.example documents every
+#   variable and IS committed. The negation must come after the wildcard.
+# -----------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+docker-compose.override.yml
+.claude/settings.local.json
+
+# Keys and certificates must never reach the repository
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+
+# -----------------------------------------------------------------------------
+# The assessment brief is the employer's document: never track it
+# -----------------------------------------------------------------------------
+*.pdf
+
+# -----------------------------------------------------------------------------
+# Dependencies and build output (reproduced from composer.lock / package-lock.json)
+# -----------------------------------------------------------------------------
+node_modules/
+vendor/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+.eslintcache
+.cache/
+.parcel-cache/
+
+# -----------------------------------------------------------------------------
+# Test output and coverage
+# -----------------------------------------------------------------------------
+coverage/
+.nyc_output/
+*.lcov
+playwright-report/
+blob-report/
+test-results/
+playwright/.cache/
+.phpunit.cache/
+.phpunit.result.cache
+.php-cs-fixer.cache
+.phpstan.cache/
+
+# -----------------------------------------------------------------------------
+# Logs
+# -----------------------------------------------------------------------------
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# -----------------------------------------------------------------------------
+# Local container data and infrastructure-as-code state
+# -----------------------------------------------------------------------------
+.docker-data/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.auto.tfvars
+terraform.tfvars
+
+# -----------------------------------------------------------------------------
+# Editors and IDEs
+# -----------------------------------------------------------------------------
+.idea/
+.vscode/
+.fleet/
+.history/
+*.iml
+*.sublime-project
+*.sublime-workspace
+*.swp
+*.swo
+*~
+
+# -----------------------------------------------------------------------------
+# Operating system files
+# -----------------------------------------------------------------------------
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# local build tooling (never committed)
+.build/
