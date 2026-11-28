@@ -1,0 +1,10 @@
+dist
+node_modules
+public/mockServiceWorker.js
+src/lib/api-types.ts
+package-lock.json
+package.json
+test-results
+playwright-report
+.screenshots
+coverage

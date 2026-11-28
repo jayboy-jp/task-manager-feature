@@ -1,0 +1,844 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter/wght.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ---------------------------------------------------------------------------------------------------------------
+   Design tokens (docs/ux-spec.md section 3). Defined once here; components use the Tailwind utilities below
+   (bg-surface, text-muted-foreground, border-border ...), never raw colours.
+   --------------------------------------------------------------------------------------------------------------- */
+:root,
+.light {
+  /* Canvas, text and surfaces: the cool lavender-grey canvas with navy ink (docs/ux-spec.md "Visual identity"). */
+  --background: #e9ebf4;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-muted: #f4f5fa;
+  --foreground: #1c1a40;
+  --muted-foreground: #5a5d7a;
+  --subtle-foreground: #666985;
+  --label: #767896; /* section labels on the canvas: large text only (3:1) */
+  --border: #e4e6ef;
+  --border-strong: #cdd1e3;
+  --input: #8f92ab;
+  --ring: #1963fd;
+  --primary: #1963fd;
+  --primary-hover: #1d53c9;
+  --primary-foreground: #ffffff;
+  --primary-soft: #dfe8f6;
+  --primary-text: #1d53c9;
+  --navy: #1c1a40; /* active pills and the strongest emphasis */
+  --navy-foreground: #ffffff;
+  --pill: #dcdde8; /* inactive small pill tabs and progress tracks */
+  --success: #1e9e57;
+  --success-soft: #e0f5e8;
+  --success-text: #137a41;
+  --warning: #f5a623;
+  --warning-soft: #fff2d6;
+  --warning-text: #8a5700;
+  --danger: #d63b3b;
+  --danger-foreground: #ffffff;
+  --danger-soft: #fdeaea;
+  --danger-text: #b42323;
+  --info: #1d53c9;
+  --info-soft: #e4edfb;
+  --overlay: rgb(5 10 36 / 0.55);
+
+  /* Gradients: header, sidebar, primary button, highlight cards, login screen. */
+  --header-bg: linear-gradient(180deg, #1a3691 0%, #050a24 100%);
+  --sidebar-bg: linear-gradient(180deg, #050a24 0%, #0f2273 28%, #2f56bd 62%, #93a6d9 88%, #e9ebf4 100%);
+  --sidebar-foot: #1c1a40;
+  --button-bg: linear-gradient(180deg, #2c6af4 0%, #1d53c9 100%);
+  --button-bg-hover: linear-gradient(180deg, #2459dc 0%, #173d9c 100%);
+  --button-glow: 0 6px 16px -4px rgb(29 83 201 / 0.55);
+  --highlight-bg: linear-gradient(180deg, #f8faff 0%, #dae7f9 100%);
+  --highlight-border: #a9c0e5;
+  --auth-bg: linear-gradient(180deg, #050a24 0%, #1a3691 52%, #6b82d1 100%);
+  --glass-bg: rgb(255 255 255 / 0.16);
+  --glass-border: rgb(255 255 255 / 0.25);
+
+  --elevation-xs: 0 1px 2px rgb(20 41 73 / 0.06);
+  --elevation-sm: 0 4px 10px rgb(136 136 136 / 0.2);
+  --elevation-md: 0 8px 20px rgb(20 41 73 / 0.1);
+  --elevation-lg: 0 24px 48px -12px rgb(5 10 36 / 0.32), 0 8px 16px -8px rgb(5 10 36 / 0.16);
+
+  --control-h: 36px;
+  --row-h: 52px;
+  --card-p: 20px;
+  --header-h: 65px;
+  --skeleton-sheen: rgb(255 255 255 / 0.55);
+  --dur-fast: 150ms;
+  --dur-base: 200ms;
+  --dur-slow: 300ms;
+  color-scheme: light;
+}
+
+.dark {
+  /* Deep navy canvas; each surface is one step lighter and separated by a hairline rather than a shadow. */
+  --background: #070b1e;
+  --surface: #0d1331;
+  --surface-raised: #121a40;
+  --surface-muted: #161e49;
+  --foreground: #eef0fb;
+  --muted-foreground: #aab0d3;
+  --subtle-foreground: #979dc4;
+  --label: #8c92bd;
+  --border: rgb(255 255 255 / 0.07);
+  --border-strong: rgb(255 255 255 / 0.16);
+  --input: #6b72a6;
+  --ring: #6e9bff;
+  --primary: #4f83ff;
+  --primary-hover: #6e9bff;
+  --primary-soft: #15225f;
+  --primary-text: #8fb0ff;
+  --navy: #eef0fb;
+  --navy-foreground: #070b1e;
+  --pill: #1a2356;
+  --success: #34c26f;
+  --success-soft: #0f3330;
+  --success-text: #7fe0a6;
+  --warning: #f5b546;
+  --warning-soft: #392d12;
+  --warning-text: #f7cb78;
+  --danger: #d0393c;
+  --danger-soft: #401827;
+  --danger-text: #ff9a9c;
+  --info: #7fa6ff;
+  --info-soft: #172565;
+  --overlay: rgb(2 4 14 / 0.72);
+
+  --header-bg: linear-gradient(180deg, #0f1f66 0%, #070b1e 100%);
+  --sidebar-bg: linear-gradient(180deg, #070b1e 0%, #0a1650 38%, #0f2275 72%, #070b1e 100%);
+  --sidebar-foot: #eef0fb;
+  --button-bg-hover: linear-gradient(180deg, #2459dc 0%, #173d9c 100%);
+  --highlight-bg: linear-gradient(180deg, #121a47 0%, #0f1a52 100%);
+  --highlight-border: #2a388a;
+  --auth-bg: linear-gradient(180deg, #03061a 0%, #0c1a5c 55%, #223a98 100%);
+  --skeleton-sheen: rgb(255 255 255 / 0.07);
+  --button-glow: 0 0 0 1px rgb(79 131 255 / 0.35), 0 6px 20px -4px rgb(44 106 244 / 0.55);
+
+  /* Shadows vanish on dark surfaces, so elevation is a 1px ring plus a faint dark drop. */
+  --elevation-xs: 0 0 #0000;
+  --elevation-sm: 0 0 0 1px var(--border), 0 2px 6px rgb(0 0 0 / 0.3);
+  --elevation-md: 0 0 0 1px var(--border-strong), 0 10px 24px -6px rgb(0 0 0 / 0.55);
+  --elevation-lg: 0 0 0 1px var(--border-strong), 0 28px 56px -12px rgb(0 0 0 / 0.7);
+  color-scheme: dark;
+}
+
+html[data-density='compact'] {
+  --control-h: 32px;
+  --row-h: 40px;
+  --card-p: 16px;
+}
+
+@media (pointer: coarse) {
+  :root,
+  html[data-density='compact'] {
+    --control-h: 44px;
+  }
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+   Tailwind v4 theme: map tokens to utilities.
+   --------------------------------------------------------------------------------------------------------------- */
+/* Motion tokens: every transition in the app defaults to 200ms ease-out, so nothing snaps. */
+@theme {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --default-transition-duration: 200ms;
+  --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-muted: var(--surface-muted);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-label: var(--label);
+  --color-navy: var(--navy);
+  --color-navy-foreground: var(--navy-foreground);
+  --color-pill: var(--pill);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-text: var(--primary-text);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-success-text: var(--success-text);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-text: var(--warning-text);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-text: var(--danger-text);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-overlay: var(--overlay);
+
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* 6 chips and kbd, 10 inputs and menu items, 15 cards and menus, 20 dialogs and hero cards; pills use rounded-full. */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 15px;
+  --radius-xl: 20px;
+
+  --shadow-xs: var(--elevation-xs);
+  --shadow-sm: var(--elevation-sm);
+  --shadow-md: var(--elevation-md);
+  --shadow-lg: var(--elevation-lg);
+
+  --animate-fade-in: fade-in var(--dur-base) var(--ease-out);
+  --animate-fade-out: fade-out var(--dur-fast) ease-in forwards;
+  --animate-pop-in: pop-in var(--dur-base) var(--ease-out);
+  --animate-pop-out: pop-out var(--dur-fast) ease-in forwards;
+  --animate-dialog-in: dialog-in var(--dur-base) var(--ease-out);
+  --animate-dialog-out: dialog-out var(--dur-fast) ease-in forwards;
+  --animate-slide-in-right: slide-in-right 250ms var(--ease-out);
+  --animate-slide-out-right: slide-out-right 200ms ease-in forwards;
+  --animate-slide-in-left: slide-in-left 250ms var(--ease-out);
+  --animate-slide-out-left: slide-out-left 200ms ease-in forwards;
+  --animate-slide-in-bottom: slide-in-bottom 250ms var(--ease-out);
+  --animate-slide-out-bottom: slide-out-bottom 200ms ease-in forwards;
+  --animate-page-in: page-in var(--dur-base) var(--ease-out) backwards;
+  --animate-rise-in: rise-in var(--dur-base) var(--ease-out) backwards;
+  --animate-fill-in: fill-in 700ms var(--ease-out) backwards;
+  --animate-reveal-x: reveal-x 700ms var(--ease-out) backwards;
+  --animate-grow-y: grow-y 700ms var(--ease-out) backwards;
+  --animate-grow-x: grow-x 700ms var(--ease-out) backwards;
+  --animate-check-in: check-in var(--dur-base) var(--ease-out);
+  --animate-draw: draw 200ms var(--ease-out) forwards;
+  --animate-float: float 7s ease-in-out infinite;
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes fade-out {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+  /* Popper content (menus, popovers, selects, tooltips): a short rise from the side it opens on. --pop-y is set per side below. */
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: translate(var(--pop-x, 0), var(--pop-y, 6px)) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes pop-out {
+    from {
+      opacity: 1;
+      transform: none;
+    }
+    to {
+      opacity: 0;
+      transform: translate(var(--pop-x, 0), var(--pop-y, 4px)) scale(0.97);
+    }
+  }
+  /* Centred dialogs: scale only, the centring uses the separate `translate` property. */
+  @keyframes dialog-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes dialog-out {
+    from {
+      opacity: 1;
+      transform: none;
+    }
+    to {
+      opacity: 0;
+      transform: translateY(4px) scale(0.97);
+    }
+  }
+  @keyframes slide-in-right {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: none;
+    }
+  }
+  @keyframes slide-out-right {
+    from {
+      transform: none;
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes slide-in-left {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: none;
+    }
+  }
+  @keyframes slide-out-left {
+    from {
+      transform: none;
+    }
+    to {
+      transform: translateX(-100%);
+    }
+  }
+  @keyframes slide-in-bottom {
+    from {
+      transform: translateY(100%);
+    }
+    to {
+      transform: none;
+    }
+  }
+  @keyframes slide-out-bottom {
+    from {
+      transform: none;
+    }
+    to {
+      transform: translateY(100%);
+    }
+  }
+  @keyframes page-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes rise-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  /* Bars and rings grow from empty to their value on mount. */
+  @keyframes grow-x {
+    from {
+      transform: scaleX(0);
+    }
+  }
+  @keyframes fill-in {
+    from {
+      transform: translateX(-100%);
+    }
+  }
+  @keyframes grow-y {
+    from {
+      transform: scaleY(0);
+    }
+  }
+  /* Text-bearing bars unveil left to right instead of stretching, so the labels never squash. */
+  @keyframes reveal-x {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+    to {
+      clip-path: inset(0 0 0 0);
+    }
+  }
+  @keyframes check-in {
+    from {
+      opacity: 0;
+      transform: scale(0.5);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes float {
+    0%,
+    100% {
+      transform: translateY(0) rotate(var(--tilt, 0deg));
+    }
+    50% {
+      transform: translateY(-10px) rotate(var(--tilt, 0deg));
+    }
+  }
+  @keyframes draw {
+    from {
+      stroke-dashoffset: 24;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+}
+
+/* Brand surfaces. Utilities rather than inline styles so the dark theme can swap the gradients. */
+@utility bg-header {
+  background-image: var(--header-bg);
+}
+@utility bg-sidebar {
+  background-image: var(--sidebar-bg);
+}
+/* Gradients cannot be transitioned, so the hover gradient is an overlay that fades in beneath the label. */
+@utility bg-button {
+  background-image: var(--button-bg);
+  isolation: isolate;
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background-image: var(--button-bg-hover);
+    opacity: 0;
+    transition: opacity var(--dur-base) var(--ease-out);
+  }
+  &:hover:not(:disabled)::before {
+    opacity: 1;
+  }
+}
+@utility bg-highlight {
+  background-image: var(--highlight-bg);
+}
+@utility bg-auth {
+  background-image:
+    radial-gradient(ellipse 60% 40% at 50% 0%, rgb(79 131 255 / 0.28), transparent 70%), var(--auth-bg);
+}
+@utility bg-glass {
+  background-color: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+/* A soft lift for things that respond to hover. Written with `transform` so reduced motion can switch it off below. */
+@utility lift {
+  transition:
+    transform var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out),
+    background-color var(--dur-base) var(--ease-out),
+    border-color var(--dur-base) var(--ease-out);
+  &:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+  &:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+}
+
+@keyframes skeleton-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+/* Skeletons: a soft highlight sweeps across a flat tint. */
+@utility skeleton {
+  position: relative;
+  overflow: hidden;
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image: linear-gradient(90deg, transparent, var(--skeleton-sheen), transparent);
+    animation: skeleton-sweep 1.6s ease-in-out infinite;
+  }
+}
+
+/* Density-aware control height: `h-control` for buttons, inputs and selects. */
+@utility h-control {
+  height: var(--control-h);
+}
+@utility min-h-control {
+  min-height: var(--control-h);
+}
+@utility min-w-control {
+  min-width: var(--control-h);
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+   Base
+   --------------------------------------------------------------------------------------------------------------- */
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html {
+    scroll-padding-top: 80px; /* sticky bars never hide a focused element (WCAG 2.4.11) */
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 24px;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  /* Inputs are 16px below 768px: stops iOS zoom-on-focus. */
+  @media (max-width: 767px) {
+    input,
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--primary-soft);
+    color: var(--primary-text);
+  }
+  mark {
+    background: var(--warning-soft);
+    color: inherit;
+    border-radius: 2px;
+    padding: 0 1px;
+  }
+  button,
+  [role='button'],
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Colour fades for everything that is interactive, so hover, focus and theme changes never snap. Components that
+   set their own `transition-*` utility override this (utilities sit above the base layer). */
+@layer base {
+  a,
+  button,
+  input,
+  textarea,
+  select,
+  [role='button'],
+  [role='tab'],
+  [role='menuitem'],
+  [role='option'],
+  [role='switch'],
+  [role='checkbox'],
+  [role='radio'] {
+    transition-property: color, background-color, border-color, box-shadow, opacity, outline-color;
+    transition-duration: var(--dur-base);
+    transition-timing-function: var(--ease-out);
+  }
+}
+
+/* Decorative cursor ring (CustomCursor.tsx): a constant-size, hollow ring that trails the pointer. `isolation` +
+   `mix-blend-mode: difference` invert its white stroke against whatever is underneath, so one rule is visible on any
+   background in both themes. Above Radix overlays (z-index), never intercepts the pointer. Desktop + fine pointer only. */
+@media (min-width: 769px) and (hover: hover) and (pointer: fine) {
+  .pcursor {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    isolation: isolate;
+    mix-blend-mode: difference;
+    z-index: 9999;
+    pointer-events: none;
+  }
+  .pcursor-ring {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform: translate(-50%, -50%);
+    width: 36px;
+    height: 36px;
+    border-radius: 9999px;
+    border: 1.5px solid #fff;
+    background: transparent;
+  }
+}
+@media not all and (min-width: 769px) and (hover: hover) and (pointer: fine) {
+  .pcursor {
+    display: none;
+  }
+}
+
+/* Pointer cursors: default arrow on the page, hand on links and buttons, I-beam in text fields. */
+@layer base {
+  body {
+    cursor: default;
+  }
+  a[href],
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  label,
+  summary {
+    cursor: pointer;
+  }
+  input:not(
+    [type='checkbox'],
+    [type='radio'],
+    [type='submit'],
+    [type='button'],
+    [type='file'],
+    [type='range'],
+    [type='color']
+  ),
+  textarea {
+    cursor: text;
+  }
+}
+
+/* Theme switching. The browser snapshots the page before and after the change and animates between the two:
+   the old picture stays put and the new one is revealed top to bottom like a curtain (the toggle sits at the top).
+   `theme-switching` (set by use-theme while the change happens) stops in-flight CSS transitions from leaking into
+   either snapshot. */
+::view-transition-old(root) {
+  animation: none;
+}
+::view-transition-new(root) {
+  animation: theme-wipe-down 700ms var(--ease-in-out) forwards;
+}
+@keyframes theme-wipe-down {
+  from {
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    clip-path: inset(0 0 0% 0);
+  }
+}
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
+
+/* Reduced motion: no animations, no movement; only quick colour fades remain. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition-property: color, background-color, border-color, opacity !important;
+    transition-duration: 100ms !important;
+    scroll-behavior: auto !important;
+  }
+  button:hover,
+  button:active,
+  .lift:hover,
+  .lift:active {
+    transform: none !important;
+    translate: none !important;
+    scale: none !important;
+  }
+}
+
+/* Menus, popovers and selects grow from the trigger and rise from the side they open on. */
+[data-radix-popper-content-wrapper] > [data-side] {
+  transform-origin: var(--radix-popper-transform-origin);
+}
+[data-side='top'] {
+  --pop-y: 6px;
+}
+[data-side='bottom'] {
+  --pop-y: -6px;
+}
+[data-side='left'] {
+  --pop-x: 6px;
+  --pop-y: 0;
+}
+[data-side='right'] {
+  --pop-x: -6px;
+  --pop-y: 0;
+}
+
+/* Radix mounts popper content inside a wrapper that must stay above the drawer. */
+[data-radix-popper-content-wrapper] {
+  z-index: 60 !important;
+}
+
+/* Sonner picks up the tokens. */
+[data-sonner-toaster] {
+  --normal-bg: var(--surface-raised);
+  --normal-text: var(--foreground);
+  --normal-border: var(--border);
+  font-family: var(--font-sans);
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+   Sidebar notch: the active link ends in a canvas-coloured tab with inverse-rounded corners, so it reads as one
+   piece with the page beside it. The link runs flush to the sidebar's right edge (the nav has no right padding).
+   --------------------------------------------------------------------------------------------------------------- */
+.nav-notch {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.nav-notch::after {
+  animation: notch-in 280ms var(--ease-out) backwards;
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+  background: var(--background);
+  border-radius: 22px 0 0 22px;
+}
+.nav-notch::before {
+  animation: notch-in 280ms var(--ease-out) backwards;
+  content: '';
+  position: absolute;
+  right: 0;
+  top: -14px;
+  width: 14px;
+  height: calc(100% + 28px);
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 0 0, transparent 14px, var(--background) 14.5px) top / 100% 14px no-repeat,
+    radial-gradient(circle at 0 100%, transparent 14px, var(--background) 14.5px) bottom / 100% 14px no-repeat;
+}
+
+@keyframes notch-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+   Auth glass card: re-themes the tokens for everything inside it (inputs, links, alerts) and floats each label
+   inside its field. Labels stay real <label>s, so screen readers and getByLabelText are unaffected.
+   --------------------------------------------------------------------------------------------------------------- */
+.auth-card {
+  --foreground: #ffffff;
+  --muted-foreground: rgb(255 255 255 / 0.82);
+  --subtle-foreground: rgb(255 255 255 / 0.75);
+  --surface: rgb(255 255 255 / 0.14);
+  --surface-raised: rgb(255 255 255 / 0.14);
+  --surface-muted: rgb(255 255 255 / 0.14);
+  --border: rgb(255 255 255 / 0.25);
+  --border-strong: rgb(255 255 255 / 0.55);
+  --input: rgb(255 255 255 / 0.5);
+  --ring: #ffffff;
+  --primary-text: #ffffff;
+  --primary-hover: rgb(255 255 255 / 0.75);
+  --primary-soft: rgb(255 255 255 / 0.18);
+  --danger-soft: rgb(214 59 59 / 0.3);
+  --danger-text: #ffdcdc;
+  --success-soft: rgb(30 158 87 / 0.3);
+  --success-text: #d2f7e2;
+  --warning-soft: rgb(245 166 35 / 0.28);
+  --warning-text: #ffe7b8;
+  --info: #e2ebff;
+  --info-soft: rgb(255 255 255 / 0.16);
+  color: #ffffff;
+  color-scheme: dark;
+}
+.auth-card [data-slot='form-item'] {
+  position: relative;
+}
+.auth-card [data-slot='form-item'] > label {
+  position: absolute;
+  left: 14px;
+  top: 9px;
+  z-index: 1;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: rgb(255 255 255 / 0.85);
+  pointer-events: none;
+}
+.auth-card input {
+  height: 56px;
+  padding-top: 20px;
+  border-radius: 14px;
+  box-shadow: none;
+}
+.auth-card input::placeholder {
+  color: rgb(255 255 255 / 0.5);
+}
+.auth-card input:-webkit-autofill {
+  -webkit-text-fill-color: #ffffff;
+  transition: background-color 600000s 0s;
+}
+
+/* A page search box rendered into the header slot (TaskSearch) borrows the glass look of the header buttons. */
+#topbar-slot {
+  --surface: rgb(255 255 255 / 0.12);
+  --foreground: #ffffff;
+  --input: rgb(255 255 255 / 0.4);
+  --border-strong: rgb(255 255 255 / 0.65);
+  --muted-foreground: rgb(255 255 255 / 0.85);
+  --subtle-foreground: rgb(255 255 255 / 0.8);
+  --surface-muted: rgb(255 255 255 / 0.2);
+  --ring: #ffffff;
+}
+#topbar-slot > * {
+  max-width: 520px;
+}
+#topbar-slot input {
+  border-radius: 9999px;
+  box-shadow: none;
+}
+
+/* ---------------------------------------------------------------------------------------------------------------
+   Top progress bar (TopProgress): above the sticky header, trickles towards 90%, finishes at 100% then fades.
+   --------------------------------------------------------------------------------------------------------------- */
+.top-progress {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 90;
+  height: 3px;
+  pointer-events: none;
+  transition: opacity var(--dur-slow) var(--ease-out);
+}
+.top-progress[data-phase='finishing'] {
+  opacity: 0;
+}
+.top-progress-bar {
+  height: 100%;
+  transform-origin: left;
+  background-image: linear-gradient(90deg, #2c6af4, #7aa2ff 60%, #a78bfa);
+  box-shadow: 0 0 10px rgb(79 131 255 / 0.7);
+  animation: progress-trickle 9s cubic-bezier(0.1, 0.6, 0.3, 1) forwards;
+}
+.top-progress[data-phase='finishing'] .top-progress-bar {
+  animation: none;
+  transform: scaleX(1);
+  transition: transform 200ms var(--ease-out);
+}
+@keyframes progress-trickle {
+  from {
+    transform: scaleX(0.02);
+  }
+  to {
+    transform: scaleX(0.9);
+  }
+}
