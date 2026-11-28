@@ -1,11 +1,13 @@
 # -----------------------------------------------------------------------------
 # Secrets and local configuration
 #   Configuration lives in .env (never committed); .env.example documents every
-#   variable and IS committed. The negation must come after the wildcard.
+#   variable and IS committed. The negations must come after the wildcard
+#   (deploy/.env.prod.example is a committed template too).
 # -----------------------------------------------------------------------------
 .env
 .env.*
 !.env.example
+!.env.*.example
 docker-compose.override.yml
 .claude/settings.local.json
 
