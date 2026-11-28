@@ -7,10 +7,10 @@ import { AuthHero } from './AuthHero';
 export default function AuthLayout() {
   return (
     <div className="bg-auth relative flex min-h-dvh flex-col overflow-x-hidden text-white">
-      <div className="flex items-center justify-between px-6 py-6 lg:px-10">
+      <header className="flex items-center justify-between px-6 py-6 lg:px-10">
         <Logo />
         <ThemeToggle className="text-white hover:bg-white/15 active:bg-white/20" />
-      </div>
+      </header>
       <div className="mx-auto grid w-full max-w-[1200px] flex-1 items-center gap-8 px-4 pb-12 lg:grid-cols-2 lg:px-10">
         <div className="hidden lg:block">
           <AuthHero />

@@ -74,7 +74,7 @@ describe('app shell', () => {
 
   it('the user menu offers Profile and Sign out', async () => {
     renderShell('user');
-    await userEvent.click(screen.getAllByRole('button', { name: /Account menu for Ada Admin/ })[0]!);
+    await userEvent.click(screen.getAllByRole('button', { name: /account menu/i })[0]!);
     expect(await screen.findByRole('menuitem', { name: 'Profile' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Sign out' })).toBeInTheDocument();
   });

@@ -63,7 +63,7 @@ const PROFILE: Screen = {
   url: '/profile',
   heading: /^Profile/,
   open: async (page) => {
-    await page.getByRole('button', { name: /^Account menu for/ }).click();
+    await page.getByRole('button', { name: /account menu$/i }).click();
     await page.getByRole('menuitem', { name: 'Profile' }).click();
   },
 };

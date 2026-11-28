@@ -24,7 +24,6 @@ export function RankedBars({ rows }: { rows: readonly RankedRow[] }) {
           <li key={row.key}>
             <Link
               to={row.href}
-              aria-label={`${row.label}: ${row.value} tasks. Show these tasks`}
               className="group grid grid-cols-[5.5rem_1fr] items-center gap-3 rounded-md px-1 py-1.5 transition-colors hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:grid-cols-[6rem_1fr]"
             >
               <span className="flex items-center gap-1.5 text-sm text-foreground">
@@ -44,6 +43,8 @@ export function RankedBars({ rows }: { rows: readonly RankedRow[] }) {
                 />
                 <span className="text-sm font-medium tabular-nums text-foreground">{row.value}</span>
               </span>
+              {/* The name comes from the visible text ("Urgent 1"), so it always contains what is on screen. */}
+              <span className="sr-only">tasks. Show these tasks</span>
             </Link>
           </li>
         );

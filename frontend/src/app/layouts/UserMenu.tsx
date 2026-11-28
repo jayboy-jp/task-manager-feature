@@ -31,14 +31,17 @@ export function UserMenu() {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={`Account menu for ${user.name}`}
           className="flex h-control items-center gap-2 rounded-full pl-1.5 pr-2 text-base text-white transition-colors hover:bg-white/15 data-[state=open]:bg-white/15 sm:pl-3"
         >
           <UserAvatar name={user.name} className="sm:hidden" />
-          <span className="max-w-40 truncate max-sm:hidden" aria-hidden="true">
+          <span className="max-w-40 truncate max-sm:hidden">
             Hello, <strong className="font-semibold">{firstName(user.name)}</strong>
           </span>
           <ChevronDown className="size-4 shrink-0 max-sm:hidden" aria-hidden="true" />
+          {/* The name is built from the content, not from an aria-label, so it always contains what is on screen:
+              "Hello, Ada" on a wide screen, and on a phone (where only the initials show) the same words, hidden. */}
+          <span className="sr-only sm:hidden">Hello, {firstName(user.name)}</span>
+          <span className="sr-only">account menu</span>
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">

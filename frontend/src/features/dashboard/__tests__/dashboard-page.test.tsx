@@ -91,7 +91,7 @@ describe('DashboardPage', () => {
       '/tasks?status=todo',
     );
     const priority = screen.getByRole('region', { name: 'Priority' });
-    expect(within(priority).getByRole('link', { name: /Urgent: 1 tasks/ })).toHaveAttribute(
+    expect(within(priority).getByRole('link', { name: /Urgent\s*1\s*tasks/ })).toHaveAttribute(
       'href',
       '/tasks?priority=urgent',
     );

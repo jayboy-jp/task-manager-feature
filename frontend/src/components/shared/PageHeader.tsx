@@ -53,7 +53,9 @@ export function PageHeader({ title, description, count, actions, breadcrumb, cla
           className="text-[28px] font-semibold leading-9 tracking-tight outline-none"
         >
           {title}
-          {count !== undefined && <span className="ml-2 text-lg font-normal text-label">{count}</span>}
+          {count !== undefined && (
+            <span className="ml-2 text-lg font-normal text-muted-foreground">{count}</span>
+          )}
         </h1>
         {description && <p className="mt-0.5 text-base text-muted-foreground">{description}</p>}
       </div>

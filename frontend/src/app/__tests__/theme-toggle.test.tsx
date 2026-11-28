@@ -67,7 +67,7 @@ describe('theme controls in the layouts', () => {
       </TooltipProvider>,
       { user: makeUser({ name: 'Ada Admin' }), route: '/dashboard' },
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Account menu for Ada Admin' }));
+    await userEvent.click(screen.getByRole('button', { name: /account menu/i }));
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual([
       'Profile',
       'Keyboard shortcuts',

@@ -57,7 +57,7 @@ export function AuthHero() {
         tag="Urgent"
         tone="danger"
         tilt="-5deg"
-        className="left-2 top-6 opacity-80"
+        className="left-2 top-6 opacity-90"
       />
       <MockTask
         title="Plan sprint demo"
