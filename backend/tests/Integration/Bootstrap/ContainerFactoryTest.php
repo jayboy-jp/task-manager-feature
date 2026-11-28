@@ -94,7 +94,9 @@ final class ContainerFactoryTest extends TestCase
 
     public function testOneDatabaseConnectionIsSharedWithinAContainer(): void
     {
-        $env = array_merge($_ENV, getenv(), ['APP_ENV' => 'testing']);
+        // information_schema exists on every MySQL server, so this test does not depend on another test (or on
+        // docker compose) having created taskmanager_test first: opening the connection is the point, not the data.
+        $env = array_merge($_ENV, getenv(), ['APP_ENV' => 'testing', 'DB_DATABASE' => 'information_schema']);
         $container = ContainerFactory::create(dirname(__DIR__, 3), $env);
 
         self::assertSame($container->get(PDO::class), $container->get(PDO::class));
