@@ -1,0 +1,206 @@
+# Continuous integration: every job below must be green before a merge.
+#
+#   backend       PHP 8.3 + MySQL 8.4: composer validate/audit, phpcs, phpstan, PHPUnit
+#   frontend      Node 22: eslint, tsc, vitest, production build
+#   node-variant  Node 22 + PostgreSQL 17: the Express/Postgres variant of GET /api/tasks
+#   openapi-lint  docs/openapi.yaml against the Redocly ruleset
+#   compose-smoke the real thing: docker compose up --build, curl the API and the SPA, Playwright suite
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# One run per branch or PR: a new push cancels the superseded run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege: the jobs only read the repository.
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (PHP 8.3, MySQL 8.4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      # The test harness creates and migrates the taskmanager_test database, so
+      # it needs an account that may create databases: root of the throwaway service.
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_DATABASE: taskmanager_test
+      DB_USERNAME: root
+      DB_PASSWORD: root
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: pdo_mysql, mbstring, sodium
+          coverage: none
+          tools: composer:v2
+
+      - name: Locate the Composer cache
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: composer-${{ runner.os }}-
+
+      - run: composer validate --strict
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      # Fails the build on a known vulnerability in a locked dependency.
+      - run: composer audit
+      # phpcs, phpstan and PHPUnit (composer.json "ci" script).
+      - run: composer ci
+
+  frontend:
+    name: Frontend (Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  node-variant:
+    name: Node variant (Express, PostgreSQL 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: node-variant
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: taskmanager_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/taskmanager_test
+      JWT_SECRET: ci-only-secret-0123456789-0123456789-0123456789
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: node-variant/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build --if-present
+
+  openapi-lint:
+    name: OpenAPI contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - run: npx --yes @redocly/cli@1 lint docs/openapi.yaml
+
+  compose-smoke:
+    name: Docker Compose smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Cheap checks first: no point building images for a broken tree.
+    needs: [backend, frontend, openapi-lint]
+    steps:
+      - uses: actions/checkout@v4
+
+      # No .env file exists here on purpose: this proves the defaults in
+      # docker-compose.yml are enough for a reviewer who only runs `up`.
+      - name: Validate the compose file
+        run: docker compose config --quiet
+
+      - name: Build and start the stack
+        run: docker compose up --detach --build --wait --wait-timeout 300
+
+      - name: API health
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-delay 2 \
+            http://localhost:8080/api/health | tee /dev/stderr | grep -q '"ok"'
+
+      - name: SPA is served with a CSP and falls back to index.html
+        run: |
+          curl --fail --silent --show-error --dump-header headers.txt \
+            --output index.html http://localhost:8080/
+          grep -qi '^content-security-policy:' headers.txt
+          grep -q '<div id="root"' index.html
+          curl --fail --silent --output /dev/null http://localhost:8080/tasks
+
+      - name: Unknown API routes answer JSON, not the SPA
+        run: |
+          code=$(curl --silent --output body.json --write-out '%{http_code}' \
+            http://localhost:8080/api/does-not-exist)
+          test "$code" = 404
+          grep -q '"error"' body.json
+
+      # Drives the SPA against the real stack. ubuntu-latest ships Chrome, which playwright.config.ts selects.
+      - name: End-to-end suite
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://localhost:8080
+          E2E_MAILPIT_URL: http://localhost:8025
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright test
+
+      - name: Service logs
+        if: failure()
+        run: docker compose ps --all && docker compose logs --no-color --tail=200
+
+      - name: Tear down
+        if: always()
+        run: docker compose down --volumes --remove-orphans

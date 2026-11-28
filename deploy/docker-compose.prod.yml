@@ -1,0 +1,61 @@
+# TEMPLATE, never run against a real server by the author: see docs/deployment.md.
+#
+# Production-shaped stack: pre-built images from a registry, an EXTERNAL MySQL (RDS / Cloud SQL / your own), no
+# phpMyAdmin, no Mailpit, no published database port. TLS is terminated in front of `web` (ALB, CloudFront,
+# Caddy or a cloud load balancer); `web` only speaks plain HTTP on 127.0.0.1:8080.
+#
+#   cp deploy/.env.prod.example .env     # fill in the secrets (never commit the result)
+#   docker compose -f deploy/docker-compose.prod.yml --env-file .env pull
+#   docker compose -f deploy/docker-compose.prod.yml --env-file .env up -d --wait
+name: tm-prod
+
+services:
+  api:
+    image: ${REGISTRY_IMAGE_PREFIX:?set REGISTRY_IMAGE_PREFIX, e.g. ghcr.io/owner/task-manager-feature}/api:${IMAGE_TAG:-latest}
+    restart: always
+    mem_limit: 512m
+    environment:
+      APP_ENV: production
+      APP_URL: ${APP_URL:?public https URL of the site}
+      APP_VERSION: ${IMAGE_TAG:-latest}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SEED_DEMO_DATA: "false"
+      CORS_ALLOWED_ORIGINS: ""
+      DB_HOST: ${DB_HOST:?external MySQL host}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_DATABASE: ${DB_DATABASE:-taskmanager}
+      DB_USERNAME: ${DB_USERNAME:?}
+      DB_PASSWORD: ${DB_PASSWORD:?}
+      # Path inside the container of the provider CA bundle, to force TLS (RDS: global-bundle.pem).
+      DB_SSL_CA: ${DB_SSL_CA:-}
+      JWT_SECRET: ${JWT_SECRET:?generate with openssl rand -base64 48}
+      MAIL_HOST: ${MAIL_HOST:?SMTP relay host, for example an SES endpoint}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION:-tls}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:?}
+      AI_PROVIDER: ${AI_PROVIDER:-auto}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/tm-ready && nc -z 127.0.0.1 9000"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+
+  web:
+    image: ${REGISTRY_IMAGE_PREFIX}/web:${IMAGE_TAG:-latest}
+    restart: always
+    mem_limit: 64m
+    ports:
+      # Loopback only: the TLS-terminating proxy on the same host forwards to it.
+      - "127.0.0.1:8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
