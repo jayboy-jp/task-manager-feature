@@ -1,0 +1,7 @@
+# Used when this directory is itself the build context.
+vendor
+node_modules
+.env
+var
+.git
+tests

@@ -1,0 +1,66 @@
+{
+  "name": "taskflow/task-manager-api",
+  "description": "Task Manager REST API (PHP 8.3, Slim 4, MySQL).",
+  "type": "project",
+  "license": "MIT",
+  "require": {
+    "php": "^8.3",
+    "ext-mbstring": "*",
+    "ext-pdo": "*",
+    "anthropic-ai/sdk": "^1.14",
+    "firebase/php-jwt": "^7.2",
+    "guzzlehttp/guzzle": "^7.9",
+    "monolog/monolog": "^3.9",
+    "php-di/php-di": "^7.1",
+    "psr/clock": "^1.0",
+    "slim/psr7": "^1.8",
+    "slim/slim": "^4.15",
+    "symfony/console": "^7.3",
+    "symfony/mailer": "^7.3",
+    "vlucas/phpdotenv": "^5.6"
+  },
+  "require-dev": {
+    "phpstan/phpstan": "^2.1",
+    "phpstan/phpstan-phpunit": "^2.0",
+    "phpunit/phpunit": "^11.5",
+    "squizlabs/php_codesniffer": "^3.13"
+  },
+  "autoload": {
+    "psr-4": {
+      "App\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "Tests\\": "tests/"
+    }
+  },
+  "config": {
+    "platform": {
+      "php": "8.3.0"
+    },
+    "sort-packages": true,
+    "optimize-autoloader": true,
+    "allow-plugins": {
+      "php-http/discovery": true
+    }
+  },
+  "scripts": {
+    "test": "phpunit",
+    "lint": "phpcs --standard=phpcs.xml.dist",
+    "analyse": "phpstan analyse --memory-limit=512M",
+    "ci": [
+      "@lint",
+      "@analyse",
+      "@test"
+    ]
+  },
+  "scripts-descriptions": {
+    "test": "Run the PHPUnit suites (Unit, Integration, Feature).",
+    "lint": "Check PSR-12 with PHP_CodeSniffer.",
+    "analyse": "Run PHPStan.",
+    "ci": "Lint, analyse, then test."
+  },
+  "minimum-stability": "stable",
+  "prefer-stable": true
+}

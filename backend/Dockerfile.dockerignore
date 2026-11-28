@@ -1,0 +1,10 @@
+# Read by BuildKit next to backend/Dockerfile (build context = repository root).
+**
+!backend/composer.json
+!backend/composer.lock
+!backend/bin
+!backend/config
+!backend/migrations
+!backend/public
+!backend/src
+!docker/php

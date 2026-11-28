@@ -1,0 +1,3 @@
+# Runtime artefacts: compiled container, PHPUnit and PHPStan caches.
+*
+!.gitignore

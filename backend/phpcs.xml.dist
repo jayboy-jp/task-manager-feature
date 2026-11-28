@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<ruleset name="Task Manager">
+  <description>PSR-12 with a 160-character soft limit (the long SQL fragments and docblocks are deliberate).</description>
+  <arg name="colors"/>
+  <arg value="ps"/>
+  <arg name="extensions" value="php"/>
+  <file>src</file>
+  <file>tests</file>
+  <file>config</file>
+  <file>bin</file>
+  <file>public</file>
+  <rule ref="PSR12"/>
+  <rule ref="Generic.Files.LineLength">
+    <properties>
+      <property name="lineLimit" value="160"/>
+      <property name="absoluteLineLimit" value="0"/>
+    </properties>
+  </rule>
+  <!-- The model prompts are prose in a heredoc; wrapping them would change what the model reads. -->
+  <rule ref="Generic.Files.LineLength">
+    <exclude-pattern>src/Ai/Prompts.php</exclude-pattern>
+  </rule>
+</ruleset>

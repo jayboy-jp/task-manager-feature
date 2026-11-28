@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+         cacheDirectory="var/.phpunit.cache"
+         failOnWarning="true"
+         failOnRisky="true"
+         failOnDeprecation="true"
+         failOnPhpunitDeprecation="true"
+         beStrictAboutOutputDuringTests="true">
+  <testsuites>
+    <testsuite name="Unit">
+      <directory>tests/Unit</directory>
+    </testsuite>
+    <testsuite name="Integration">
+      <directory>tests/Integration</directory>
+    </testsuite>
+    <testsuite name="Feature">
+      <directory>tests/Feature</directory>
+    </testsuite>
+  </testsuites>
+  <source>
+    <include>
+      <directory>src</directory>
+    </include>
+  </source>
+  <php>
+    <!-- Fixed by the suite: the same results on every machine. -->
+    <env name="APP_ENV" value="testing" force="true"/>
+    <env name="APP_DEBUG" value="false" force="true"/>
+    <env name="APP_URL" value="http://localhost:8080" force="true"/>
+    <env name="LOG_LEVEL" value="error" force="true"/>
+    <env name="JWT_SECRET" value="test-only-jwt-secret-for-the-phpunit-suite-0123456789" force="true"/>
+    <env name="PASSWORD_ARGON2_MEMORY_KIB" value="1024" force="true"/>
+    <env name="PASSWORD_ARGON2_TIME_COST" value="1" force="true"/>
+    <env name="PASSWORD_BCRYPT_COST" value="4" force="true"/>
+    <env name="RATE_LIMIT_ENABLED" value="false" force="true"/>
+    <env name="MAIL_HOST" value="" force="true"/>
+    <env name="AI_PROVIDER" value="heuristic" force="true"/>
+    <env name="ANTHROPIC_API_KEY" value="" force="true"/>
+    <env name="SEED_DEMO_DATA" value="false" force="true"/>
+    <env name="CORS_ALLOWED_ORIGINS" value="http://localhost:5173" force="true"/>
+    <env name="REQUEST_MAX_BODY_BYTES" value="65536" force="true"/>
+    <!-- Supplied by the environment (docker compose run api-dev, CI); these are the fallbacks. -->
+    <env name="DB_HOST" value="127.0.0.1"/>
+    <env name="DB_PORT" value="3306"/>
+    <env name="DB_DATABASE" value="taskmanager_test"/>
+    <env name="DB_USERNAME" value="taskmanager"/>
+  </php>
+</phpunit>
