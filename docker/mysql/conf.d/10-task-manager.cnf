@@ -1,0 +1,14 @@
+# MySQL 8.4 settings for the local stack (mounted read-only into /etc/mysql/conf.d).
+# Small footprint on purpose: this runs on a developer laptop next to a browser.
+[mysqld]
+character-set-server = utf8mb4
+collation-server     = utf8mb4_0900_ai_ci
+# Every DATETIME is UTC; the API converts at the edge.
+default-time-zone    = '+00:00'
+
+innodb_buffer_pool_size = 128M
+max_connections         = 100
+
+# Not needed for a demo and costs memory and disk.
+performance_schema = OFF
+skip-log-bin
